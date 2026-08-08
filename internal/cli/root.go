@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,6 +21,7 @@ import (
 	"github.com/dipjyotimetia/devstrap/internal/core"
 	"github.com/dipjyotimetia/devstrap/internal/engine"
 	"github.com/dipjyotimetia/devstrap/internal/execx"
+	"github.com/dipjyotimetia/devstrap/internal/logging"
 	"github.com/dipjyotimetia/devstrap/internal/output"
 	"github.com/dipjyotimetia/devstrap/internal/providers"
 )
@@ -28,6 +30,7 @@ var Version = "dev"
 
 type options struct {
 	configPath                 string
+	logLevel, logFormat        string
 	json, noColor, dryRun, yes bool
 	parallelism                int
 }
@@ -58,6 +61,16 @@ func NewRoot(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	root.PersistentFlags().BoolVar(&o.dryRun, "dry-run", false, "show mutations without executing them")
 	root.PersistentFlags().BoolVarP(&o.yes, "yes", "y", false, "approve apply without a prompt")
 	root.PersistentFlags().IntVarP(&o.parallelism, "parallelism", "p", 4, "maximum independent operations")
+	root.PersistentFlags().StringVar(&o.logLevel, "log-level", "warn", "structured log level: debug, info, warn, error")
+	root.PersistentFlags().StringVar(&o.logFormat, "log-format", "json", "structured log format: json or text")
+	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		logger, err := logging.New(logging.Options{Level: o.logLevel, Format: o.logFormat, Writer: cmd.ErrOrStderr()})
+		if err != nil {
+			return CodedError{core.ExitInvalid, err}
+		}
+		cmd.SetContext(logging.WithLogger(cmd.Context(), logger.With("run_id", logging.NewRunID(), "command_path", cmd.CommandPath())))
+		return nil
+	}
 	root.AddCommand(initCommand(o), validateCommand(o), planCommand(o, "plan", false), planCommand(o, "diff", true), planCommand(o, "status", false), providersCommand(), applyCommand(o), doctorCommand(o), exportCommand(o), completionCommand(root), &cobra.Command{Use: "version", RunE: func(cmd *cobra.Command, args []string) error {
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), Version)
 		return err
@@ -85,8 +98,8 @@ func load(o *options) (config.Config, error) {
 	}
 	return cfg, nil
 }
-func providerSet(cfg config.Config, dryRun bool) ([]engine.Provider, map[string]engine.Provider) {
-	runner := execx.SystemRunner{DryRun: dryRun}
+func providerSet(cfg config.Config, dryRun bool, logger *slog.Logger) ([]engine.Provider, map[string]engine.Provider) {
+	runner := execx.SystemRunner{DryRun: dryRun, Logger: logger.With("component", "runner")}
 	items := []engine.Provider{providers.NewHomebrew(cfg, runner), providers.NewMise(cfg, runner), providers.NewGit(cfg, runner), providers.NewGitHub(cfg, runner), providers.NewVSCode(cfg, runner), providers.NewMacOS(cfg, runner)}
 	byName := map[string]engine.Provider{}
 	for _, item := range items {
@@ -99,7 +112,7 @@ func build(ctx context.Context, o *options) (core.Plan, map[string]engine.Provid
 	if err != nil {
 		return core.Plan{}, nil, err
 	}
-	all, byName := providerSet(cfg, o.dryRun)
+	all, byName := providerSet(cfg, o.dryRun, logging.FromContext(ctx))
 	return engine.BuildPlan(ctx, all), byName, nil
 }
 

@@ -50,6 +50,17 @@ v0.1 manages only declared Homebrew formulae/casks, mise global tool versions, t
 
 `devstrap export` writes a sorted, safe `devstrap.generated.toml` and refuses to overwrite existing or active configuration. It exports only supported, non-secret configuration.
 
+## Logging
+
+Devstrap uses Go's standard `log/slog` package. Structured logs are written to stderr, so stdout remains safe for plans and JSON consumers. Logging defaults to JSON at `warn` level; enable operational detail with:
+
+```sh
+devstrap --log-level=info plan
+devstrap --log-level=debug --log-format=text apply --yes
+```
+
+Each invocation has a generated `run_id`. Events cover plan/execution summaries and subprocess lifecycle, with stable names such as `plan_finished`, `execution_finished`, and `command_failed`. Command arguments marked sensitive are logged as `[REDACTED]`; Devstrap never logs configuration values, command output, credentials, tokens, or passwords.
+
 ## Development
 
 ```sh

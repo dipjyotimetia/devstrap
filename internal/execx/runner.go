@@ -4,9 +4,11 @@ package execx
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 type Command struct {
@@ -38,16 +40,20 @@ type Runner interface {
 }
 type SystemRunner struct {
 	DryRun bool
-	Logf   func(string, ...any)
+	Logger *slog.Logger
 }
 
 func (r SystemRunner) Run(ctx context.Context, command Command) (Result, error) {
-	if r.Logf != nil {
-		r.Logf("exec %s", command.String())
+	if r.Logger != nil {
+		r.Logger.Debug("command_started", "command", command.String(), "mutation", command.Mutation)
 	}
 	if r.DryRun && command.Mutation {
+		if r.Logger != nil {
+			r.Logger.Debug("command_simulated", "command", command.String(), "mutation", true)
+		}
 		return Result{Simulated: true}, nil
 	}
+	started := time.Now()
 	cmd := exec.CommandContext(ctx, command.Program, command.Args...)
 	cmd.Dir = command.Dir
 	if len(command.Env) > 0 {
@@ -64,7 +70,17 @@ func (r SystemRunner) Run(ctx context.Context, command Command) (Result, error) 
 		result.ExitCode = exit.ExitCode()
 	}
 	if err != nil {
+		if r.Logger != nil {
+			attributes := []slog.Attr{slog.String("command", command.String()), slog.Bool("mutation", command.Mutation), slog.Int64("duration_ms", time.Since(started).Milliseconds())}
+			if result.ExitCode != 0 {
+				attributes = append(attributes, slog.Int("exit_code", result.ExitCode))
+			}
+			r.Logger.LogAttrs(ctx, slog.LevelWarn, "command_failed", attributes...)
+		}
 		return result, fmt.Errorf("command %s failed: %w", command.String(), err)
+	}
+	if r.Logger != nil {
+		r.Logger.Debug("command_finished", "command", command.String(), "mutation", command.Mutation, "duration_ms", time.Since(started).Milliseconds())
 	}
 	return result, nil
 }

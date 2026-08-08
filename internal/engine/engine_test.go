@@ -1,11 +1,15 @@
 package engine
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/dipjyotimetia/devstrap/internal/core"
+	"github.com/dipjyotimetia/devstrap/internal/logging"
 )
 
 func TestRegistryIsDeterministicAndRejectsDuplicates(t *testing.T) {
@@ -48,6 +52,15 @@ func TestDAGRejectsCycles(t *testing.T) {
 	result := Execute(context.Background(), []Node{{ID: "a", DependsOn: []string{"b"}}, {ID: "b", DependsOn: []string{"a"}}}, 1)
 	if result.Err == nil {
 		t.Fatal("expected cycle error")
+	}
+}
+
+func TestBuildPlanEmitsSummaryThroughContextLogger(t *testing.T) {
+	var output bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&output, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	BuildPlan(logging.WithLogger(context.Background(), logger), []Provider{fakeProvider{name: "safe"}})
+	if got := output.String(); !strings.Contains(got, `"msg":"plan_finished"`) || !strings.Contains(got, `"change_count"`) || strings.Contains(got, "secret") {
+		t.Fatalf("unexpected log: %s", got)
 	}
 }
 

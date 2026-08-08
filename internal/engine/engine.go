@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/dipjyotimetia/devstrap/internal/core"
+	"github.com/dipjyotimetia/devstrap/internal/logging"
 )
 
 type Provider interface {
@@ -48,6 +50,9 @@ func (r *Registry) Providers() []Provider {
 }
 
 func BuildPlan(ctx context.Context, providers []Provider) core.Plan {
+	logger := logging.FromContext(ctx)
+	started := time.Now()
+	logger.Debug("plan_started", "provider_count", len(providers))
 	plan := core.Plan{SchemaVersion: core.JSONSchemaVersion}
 	for _, provider := range providers {
 		if diagnostic := provider.Availability(ctx); diagnostic.Message != "" {
@@ -56,18 +61,21 @@ func BuildPlan(ctx context.Context, providers []Provider) core.Plan {
 		actual, diagnostics, err := provider.Detect(ctx)
 		plan.Diagnostics = append(plan.Diagnostics, diagnostics...)
 		if err != nil {
+			logger.Warn("provider_detect_failed", "provider", provider.Name())
 			plan.Diagnostics = append(plan.Diagnostics, core.Diagnostic{Provider: provider.Name(), Severity: "error", Message: err.Error()})
 			continue
 		}
 		changes, diagnostics, err := provider.Plan(ctx, actual)
 		plan.Diagnostics = append(plan.Diagnostics, diagnostics...)
 		if err != nil {
+			logger.Warn("provider_plan_failed", "provider", provider.Name())
 			plan.Diagnostics = append(plan.Diagnostics, core.Diagnostic{Provider: provider.Name(), Severity: "error", Message: err.Error()})
 			continue
 		}
 		plan.Changes = append(plan.Changes, changes...)
 	}
 	plan.Sort()
+	logger.Info("plan_finished", "change_count", len(plan.Changes), "diagnostic_count", len(plan.Diagnostics), "duration_ms", time.Since(started).Milliseconds())
 	return plan
 }
 
@@ -84,6 +92,9 @@ type ExecutionResult struct {
 
 // Execute runs dependency-ready work in deterministic bounded batches. A failed node blocks only its descendants.
 func Execute(ctx context.Context, nodes []Node, parallelism int) ExecutionResult {
+	logger := logging.FromContext(ctx)
+	started := time.Now()
+	logger.Debug("execution_started", "node_count", len(nodes), "parallelism", parallelism)
 	if parallelism < 1 {
 		parallelism = 4
 	}
@@ -210,5 +221,6 @@ func Execute(ctx context.Context, nodes []Node, parallelism int) ExecutionResult
 	sort.Strings(result.Completed)
 	sort.Strings(result.Failed)
 	sort.Strings(result.Skipped)
+	logger.Info("execution_finished", "completed_count", len(result.Completed), "failed_count", len(result.Failed), "skipped_count", len(result.Skipped), "duration_ms", time.Since(started).Milliseconds())
 	return result
 }
