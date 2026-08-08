@@ -60,6 +60,9 @@ func (p *Homebrew) Availability(ctx context.Context) core.Diagnostic {
 	return unavailable(p.Name(), "brew", p.runner, ctx)
 }
 func (p *Homebrew) Detect(ctx context.Context) ([]core.Resource, []core.Diagnostic, error) {
+	if diagnostic := p.Availability(ctx); diagnostic.Message != "" {
+		return nil, []core.Diagnostic{diagnostic}, nil
+	}
 	formulae, err := p.command(ctx, "brew", "list", "--formula", "--full-name")
 	if err != nil {
 		return nil, nil, err
@@ -87,7 +90,14 @@ func (p *Homebrew) Detect(ctx context.Context) ([]core.Resource, []core.Diagnost
 	return actual, nil, nil
 }
 func (p *Homebrew) Plan(_ context.Context, actual []core.Resource) ([]core.Change, []core.Diagnostic, error) {
-	return changesFor(actual), nil, nil
+	desired := map[core.ResourceID]string{}
+	for _, name := range p.cfg.Homebrew.Formulae {
+		desired[core.ResourceID{Provider: p.Name(), Type: "formula", Name: name}] = name
+	}
+	for _, name := range p.cfg.Homebrew.Casks {
+		desired[core.ResourceID{Provider: p.Name(), Type: "cask", Name: name}] = name
+	}
+	return changesForDesired(actual, desired), nil, nil
 }
 func (p *Homebrew) Apply(ctx context.Context, change core.Change) error {
 	args := []string{"install"}
@@ -114,27 +124,36 @@ func (p *Mise) Availability(ctx context.Context) core.Diagnostic {
 	return unavailable(p.Name(), "mise", p.runner, ctx)
 }
 func (p *Mise) Detect(ctx context.Context) ([]core.Resource, []core.Diagnostic, error) {
+	if diagnostic := p.Availability(ctx); diagnostic.Message != "" {
+		return nil, []core.Diagnostic{diagnostic}, nil
+	}
 	actual := []core.Resource{}
 	for _, tool := range sorted(mapStringKeys(p.cfg.Mise.Tools)) {
 		wanted := p.cfg.Mise.Tools[tool]
 		installed, err := p.command(ctx, "mise", "ls", "--installed", tool)
-		if err != nil {
+		if err != nil && !isAbsent(installed) {
 			return nil, nil, err
 		}
 		current, err := p.command(ctx, "mise", "current", tool)
-		if err != nil {
+		if err != nil && !isAbsent(current) {
 			return nil, nil, err
 		}
 		value := ""
-		if strings.Contains(installed.Stdout, wanted) && strings.Contains(current.Stdout, wanted) {
+		if matchesMiseVersion(installed.Stdout, wanted) && matchesMiseVersion(current.Stdout, wanted) {
 			value = wanted
+		} else if strings.TrimSpace(installed.Stdout) != "" || strings.TrimSpace(current.Stdout) != "" {
+			value = "different"
 		}
 		actual = append(actual, resource(p.Name(), "tool", tool, value))
 	}
 	return actual, nil, nil
 }
 func (p *Mise) Plan(_ context.Context, actual []core.Resource) ([]core.Change, []core.Diagnostic, error) {
-	return changesFor(actual), nil, nil
+	desired := map[core.ResourceID]string{}
+	for name, version := range p.cfg.Mise.Tools {
+		desired[core.ResourceID{Provider: p.Name(), Type: "tool", Name: name}] = version
+	}
+	return changesForDesired(actual, desired), nil, nil
 }
 func (p *Mise) Apply(ctx context.Context, change core.Change) error {
 	wanted := p.cfg.Mise.Tools[change.Resource.Name]
@@ -174,24 +193,30 @@ func (p *Git) desired() map[string]string {
 	return values
 }
 func (p *Git) Detect(ctx context.Context) ([]core.Resource, []core.Diagnostic, error) {
+	if diagnostic := p.Availability(ctx); diagnostic.Message != "" {
+		return nil, []core.Diagnostic{diagnostic}, nil
+	}
 	result := []core.Resource{}
 	for _, key := range sorted(mapStringKeys(p.desired())) {
 		output, err := p.command(ctx, "git", "config", "--global", "--get", key)
 		if err != nil {
+			if !isAbsent(output) {
+				return nil, nil, err
+			}
 			result = append(result, resource(p.Name(), "setting", key, ""))
 			continue
 		}
 		got := strings.TrimSpace(output.Stdout)
-		value := ""
-		if got == p.desired()[key] {
-			value = got
-		}
-		result = append(result, resource(p.Name(), "setting", key, value))
+		result = append(result, resource(p.Name(), "setting", key, got))
 	}
 	return result, nil, nil
 }
 func (p *Git) Plan(_ context.Context, actual []core.Resource) ([]core.Change, []core.Diagnostic, error) {
-	return changesFor(actual), nil, nil
+	desired := map[core.ResourceID]string{}
+	for name, value := range p.desired() {
+		desired[core.ResourceID{Provider: p.Name(), Type: "setting", Name: name}] = value
+	}
+	return changesForDesired(actual, desired), nil, nil
 }
 func (p *Git) Apply(ctx context.Context, change core.Change) error {
 	_, err := p.runner.Run(ctx, execx.Command{Program: "git", Args: []string{"config", "--global", change.Resource.Name, p.desired()[change.Resource.Name]}, Mutation: true})
@@ -233,6 +258,9 @@ func (p *VSCode) Availability(ctx context.Context) core.Diagnostic {
 	return unavailable(p.Name(), "code", p.runner, ctx)
 }
 func (p *VSCode) Detect(ctx context.Context) ([]core.Resource, []core.Diagnostic, error) {
+	if diagnostic := p.Availability(ctx); diagnostic.Message != "" {
+		return nil, []core.Diagnostic{diagnostic}, nil
+	}
 	listed, err := p.command(ctx, "code", "--list-extensions")
 	if err != nil {
 		return nil, nil, err
@@ -249,7 +277,11 @@ func (p *VSCode) Detect(ctx context.Context) ([]core.Resource, []core.Diagnostic
 	return result, nil, nil
 }
 func (p *VSCode) Plan(_ context.Context, actual []core.Resource) ([]core.Change, []core.Diagnostic, error) {
-	return changesFor(actual), nil, nil
+	desired := map[core.ResourceID]string{}
+	for _, extension := range p.cfg.VSCode.Extensions {
+		desired[core.ResourceID{Provider: p.Name(), Type: "extension", Name: extension}] = extension
+	}
+	return changesForDesired(actual, desired), nil, nil
 }
 func (p *VSCode) Apply(ctx context.Context, change core.Change) error {
 	_, err := p.runner.Run(ctx, execx.Command{Program: "code", Args: []string{"--install-extension", change.Resource.Name}, Mutation: true})
@@ -275,9 +307,20 @@ var macSettings = map[string]macSetting{
 
 type MacOS struct{ base }
 
-func NewMacOS(cfg config.Config, runner execx.Runner) *MacOS  { return &MacOS{base{cfg, runner}} }
-func (*MacOS) Name() string                                   { return "macos" }
-func (p *MacOS) Availability(context.Context) core.Diagnostic { return core.Diagnostic{} }
+func NewMacOS(cfg config.Config, runner execx.Runner) *MacOS { return &MacOS{base{cfg, runner}} }
+func (*MacOS) Name() string                                  { return "macos" }
+func (p *MacOS) Availability(ctx context.Context) core.Diagnostic {
+	_, err := p.command(ctx, "defaults", "help")
+	if err != nil {
+		return core.Diagnostic{
+			Provider:    p.Name(),
+			Severity:    "error",
+			Message:     "macOS defaults utility is unavailable",
+			Remediation: "Run Devstrap on a supported macOS installation.",
+		}
+	}
+	return core.Diagnostic{}
+}
 func (p *MacOS) desired() map[string]string {
 	values := map[string]string{}
 	if p.cfg.MacOS.FinderShowAllFiles != nil {
@@ -298,25 +341,31 @@ func (p *MacOS) desired() map[string]string {
 	return values
 }
 func (p *MacOS) Detect(ctx context.Context) ([]core.Resource, []core.Diagnostic, error) {
+	if diagnostic := p.Availability(ctx); diagnostic.Message != "" {
+		return nil, []core.Diagnostic{diagnostic}, nil
+	}
 	result := []core.Resource{}
 	for _, name := range sorted(mapStringKeys(p.desired())) {
 		setting := macSettings[name]
 		out, err := p.command(ctx, "defaults", "read", setting.domain, setting.key)
 		if err != nil {
+			if !isAbsent(out) {
+				return nil, nil, err
+			}
 			result = append(result, resource(p.Name(), "setting", name, ""))
 			continue
 		}
 		actual := normalizeDefault(strings.TrimSpace(out.Stdout), setting.flag)
-		value := ""
-		if actual == p.desired()[name] {
-			value = actual
-		}
-		result = append(result, resource(p.Name(), "setting", name, value))
+		result = append(result, resource(p.Name(), "setting", name, actual))
 	}
 	return result, nil, nil
 }
 func (p *MacOS) Plan(_ context.Context, actual []core.Resource) ([]core.Change, []core.Diagnostic, error) {
-	return changesFor(actual), nil, nil
+	desired := map[core.ResourceID]string{}
+	for name, value := range p.desired() {
+		desired[core.ResourceID{Provider: p.Name(), Type: "setting", Name: name}] = value
+	}
+	return changesForDesired(actual, desired), nil, nil
 }
 func (p *MacOS) change(name, before, after string) core.Change {
 	return core.Change{Resource: core.ResourceID{Provider: p.Name(), Type: "setting", Name: name}, Action: core.ActionUpdate, Before: before, After: after}
@@ -344,16 +393,54 @@ func (p *MacOS) Verify(ctx context.Context, change core.Change) error {
 	return verifyPresent(actual, change.Resource)
 }
 
-func changesFor(actual []core.Resource) []core.Change {
+func changesForDesired(actual []core.Resource, desired map[core.ResourceID]string) []core.Change {
 	changes := make([]core.Change, 0, len(actual))
 	for _, item := range actual {
 		action := core.ActionCreate
+		after := desired[item.ID]
 		if item.State == core.StatePresent {
-			action = core.ActionNoop
+			if item.Value == after {
+				action = core.ActionNoop
+			} else {
+				action = core.ActionUpdate
+			}
 		}
-		changes = append(changes, core.Change{Resource: item.ID, Action: action, Before: item.Value, After: item.Value})
+		changes = append(changes, core.Change{Resource: item.ID, Action: action, Before: item.Value, After: after})
 	}
 	return changes
+}
+
+func isAbsent(result execx.Result) bool { return result.ExitCode == 1 }
+
+func matchesMiseVersion(output, wanted string) bool {
+	for _, field := range strings.Fields(output) {
+		candidate := strings.Trim(strings.TrimPrefix(field, "@"), "(),")
+		if candidate == wanted || isVersionPrefix(candidate, wanted) {
+			return true
+		}
+	}
+	return false
+}
+
+func isVersionPrefix(candidate, wanted string) bool {
+	if wanted == "" || !isNumericVersion(wanted) {
+		return false
+	}
+	return strings.HasPrefix(candidate, wanted+".") && isNumericVersion(candidate)
+}
+
+func isNumericVersion(value string) bool {
+	for _, part := range strings.Split(value, ".") {
+		if part == "" {
+			return false
+		}
+		for _, rune := range part {
+			if rune < '0' || rune > '9' {
+				return false
+			}
+		}
+	}
+	return true
 }
 func verifyPresent(actual []core.Resource, id core.ResourceID) error {
 	for _, item := range actual {
