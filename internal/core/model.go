@@ -65,7 +65,11 @@ type Diagnostic struct {
 	Remediation string `json:"remediation,omitempty"`
 }
 type Summary struct {
-	Create, Update, Noop, Unavailable, Errors int `json:"create,omitempty"`
+	Create      int `json:"create,omitempty"`
+	Update      int `json:"update,omitempty"`
+	Noop        int `json:"noop,omitempty"`
+	Unavailable int `json:"unavailable,omitempty"`
+	Errors      int `json:"errors,omitempty"`
 }
 type Plan struct {
 	SchemaVersion int          `json:"schema_version"`

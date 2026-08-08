@@ -30,12 +30,13 @@ func TestDAGSkipsDependantsButContinuesIndependentNodes(t *testing.T) {
 		{ID: "a", Run: func(context.Context) error { return assertErr{} }},
 		{ID: "b", DependsOn: []string{"a"}, Run: func(context.Context) error { completed = append(completed, "b"); return nil }},
 		{ID: "c", Run: func(context.Context) error { completed = append(completed, "c"); return nil }},
+		{ID: "d", DependsOn: []string{"b"}, Run: func(context.Context) error { completed = append(completed, "d"); return nil }},
 	}
 	result := Execute(context.Background(), nodes, 1)
 	if len(result.Failed) != 1 || result.Failed[0] != "a" {
 		t.Fatalf("failed=%v", result.Failed)
 	}
-	if !reflect.DeepEqual(result.Skipped, []string{"b"}) {
+	if !reflect.DeepEqual(result.Skipped, []string{"b", "d"}) {
 		t.Fatalf("skipped=%v", result.Skipped)
 	}
 	if !reflect.DeepEqual(completed, []string{"c"}) {

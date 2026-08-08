@@ -84,3 +84,16 @@ profiles = ["a"]`), 0o600); err != nil {
 		t.Fatalf("expected cycle error, got %v", err)
 	}
 }
+
+func TestEveryStarterTemplateIsStrictlyLoadable(t *testing.T) {
+	dir := t.TempDir()
+	for _, template := range Templates() {
+		path := filepath.Join(dir, template.Name+".toml")
+		if err := os.WriteFile(path, []byte(template.TOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err != nil {
+			t.Fatalf("%s: %v", template.Name, err)
+		}
+	}
+}

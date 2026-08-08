@@ -87,9 +87,7 @@ func Execute(ctx context.Context, nodes []Node, parallelism int) ExecutionResult
 	if parallelism < 1 {
 		parallelism = 4
 	}
-	byID := map[string]Node{}
-	dependants := map[string][]string{}
-	remaining := map[string]int{}
+	byID, dependants, remaining := map[string]Node{}, map[string][]string{}, map[string]int{}
 	for _, node := range nodes {
 		if node.ID == "" || node.Run == nil {
 			return ExecutionResult{Err: fmt.Errorf("invalid execution node")}
@@ -97,8 +95,7 @@ func Execute(ctx context.Context, nodes []Node, parallelism int) ExecutionResult
 		if _, exists := byID[node.ID]; exists {
 			return ExecutionResult{Err: fmt.Errorf("duplicate node %q", node.ID)}
 		}
-		byID[node.ID] = node
-		remaining[node.ID] = len(node.DependsOn)
+		byID[node.ID], remaining[node.ID] = node, len(node.DependsOn)
 	}
 	for _, node := range nodes {
 		for _, dependency := range node.DependsOn {
@@ -108,35 +105,38 @@ func Execute(ctx context.Context, nodes []Node, parallelism int) ExecutionResult
 			dependants[dependency] = append(dependants[dependency], node.ID)
 		}
 	}
+	status, result := map[string]string{}, ExecutionResult{}
 	ready := []string{}
 	for id, count := range remaining {
 		if count == 0 {
 			ready = append(ready, id)
+			status[id] = "queued"
 		}
 	}
 	sort.Strings(ready)
-	status := map[string]string{}
-	result := ExecutionResult{}
 	for len(ready) > 0 {
 		if err := ctx.Err(); err != nil {
 			result.Err = err
 			break
 		}
-		batch := ready
-		ready = nil
-		if byID[batch[0]].Serial {
-			batch = batch[:1]
+		batch := []string{}
+		serialIndex := -1
+		for i, id := range ready {
+			if byID[id].Serial {
+				serialIndex = i
+				break
+			}
+		}
+		if serialIndex >= 0 {
+			batch = append(batch, ready[serialIndex])
+			ready = append(ready[:serialIndex], ready[serialIndex+1:]...)
 		} else {
-			for i, id := range batch {
-				if byID[id].Serial {
-					batch = append(batch[:i], batch[i])
-					break
-				}
+			count := parallelism
+			if count > len(ready) {
+				count = len(ready)
 			}
-			if len(batch) > parallelism {
-				ready = append(ready, batch[parallelism:]...)
-				batch = batch[:parallelism]
-			}
+			batch = append(batch, ready[:count]...)
+			ready = ready[count:]
 		}
 		outcomes := make(chan struct {
 			id  string
@@ -167,30 +167,43 @@ func Execute(ctx context.Context, nodes []Node, parallelism int) ExecutionResult
 		for _, doneID := range batch {
 			for _, child := range dependants[doneID] {
 				remaining[child]--
-				if remaining[child] == 0 {
-					failed := false
-					for _, dep := range byID[child].DependsOn {
-						if status[dep] != "done" {
-							failed = true
-							break
-						}
-					}
-					if failed {
-						status[child] = "skipped"
-						result.Skipped = append(result.Skipped, child)
-						for _, nested := range dependants[child] {
-							remaining[nested]--
-						}
-					} else {
-						ready = append(ready, child)
+			}
+		}
+		for progressed := true; progressed; {
+			progressed = false
+			ids := make([]string, 0, len(byID))
+			for id := range byID {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			for _, id := range ids {
+				if _, settled := status[id]; settled || remaining[id] != 0 {
+					continue
+				}
+				failed := false
+				for _, dependency := range byID[id].DependsOn {
+					if status[dependency] != "done" {
+						failed = true
+						break
 					}
 				}
+				if failed {
+					status[id] = "skipped"
+					result.Skipped = append(result.Skipped, id)
+					for _, child := range dependants[id] {
+						remaining[child]--
+					}
+				} else {
+					status[id] = "queued"
+					ready = append(ready, id)
+				}
+				progressed = true
 			}
 		}
 		sort.Strings(ready)
 	}
 	for id := range byID {
-		if _, done := status[id]; !done && remaining[id] > 0 {
+		if _, settled := status[id]; !settled && remaining[id] > 0 {
 			return ExecutionResult{Err: fmt.Errorf("dependency cycle detected"), Completed: result.Completed, Failed: result.Failed, Skipped: result.Skipped}
 		}
 	}

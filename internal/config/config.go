@@ -245,13 +245,13 @@ type Template struct{ Name, Description, TOML string }
 
 func Templates() []Template {
 	return []Template{
-		{"Minimal", "Git and Homebrew basics", "version = 1\n[homebrew]\nformulae = [\\\"git\\\"]\n"},
-		{"Backend", "Backend workstation", "version = 1\n[homebrew]\nformulae = [\\\"git\\\", \\\"curl\\\", \\\"jq\\\"]\n"},
-		{"Go", "Go workstation", "version = 1\n[mise.tools]\ngo = \\\"1.26\\\"\n"},
-		{"Rust", "Rust workstation", "version = 1\n[mise.tools]\nrust = \\\"stable\\\"\n"},
-		{"Frontend", "Frontend workstation", "version = 1\n[mise.tools]\nnode = \\\"stable\\\"\n"},
-		{"Platform", "Platform workstation", "version = 1\n[homebrew]\nformulae = [\\\"terraform\\\"]\n"},
-		{"AI", "AI workstation", "version = 1\n[homebrew]\nformulae = [\\\"ollama\\\"]\n"},
+		{"Minimal", "Git and Homebrew basics", "version = 1\n[homebrew]\nformulae = [\"git\"]\n"},
+		{"Backend", "Backend workstation", "version = 1\n[homebrew]\nformulae = [\"git\", \"curl\", \"jq\"]\n"},
+		{"Go", "Go workstation", "version = 1\n[mise.tools]\ngo = \"1.26\"\n"},
+		{"Rust", "Rust workstation", "version = 1\n[mise.tools]\nrust = \"stable\"\n"},
+		{"Frontend", "Frontend workstation", "version = 1\n[mise.tools]\nnode = \"stable\"\n"},
+		{"Platform", "Platform workstation", "version = 1\n[homebrew]\nformulae = [\"terraform\"]\n"},
+		{"AI", "AI workstation", "version = 1\n[homebrew]\nformulae = [\"ollama\"]\n"},
 		{"Custom", "Empty configuration", "version = 1\n"},
 	}
 }
