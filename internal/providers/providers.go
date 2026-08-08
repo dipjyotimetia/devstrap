@@ -181,8 +181,15 @@ func (p *Mise) Plan(_ context.Context, actual []core.Resource) ([]core.Change, [
 }
 func (p *Mise) Apply(ctx context.Context, change core.Change) error {
 	wanted := p.cfg.Mise.Tools[change.Resource.Name]
-	for _, args := range [][]string{{"install", change.Resource.Name + "@" + wanted}, {"use", "--global", change.Resource.Name + "@" + wanted}} {
-		if _, err := p.runner.Run(ctx, execx.Command{Program: "mise", Args: args, SensitiveArgs: sensitiveArgs(1), Mutation: true}); err != nil {
+	commands := []struct {
+		args      []string
+		sensitive map[int]bool
+	}{
+		{args: []string{"install", change.Resource.Name + "@" + wanted}, sensitive: sensitiveArgs(1)},
+		{args: []string{"use", "--global", change.Resource.Name + "@" + wanted}, sensitive: sensitiveArgs(2)},
+	}
+	for _, command := range commands {
+		if _, err := p.runner.Run(ctx, execx.Command{Program: "mise", Args: command.args, SensitiveArgs: command.sensitive, Mutation: true}); err != nil {
 			return err
 		}
 	}
@@ -400,7 +407,7 @@ func (p *MacOS) Apply(ctx context.Context, change core.Change) error {
 		return fmt.Errorf("unsupported macOS setting %q", change.Resource.Name)
 	}
 	value := p.desired()[change.Resource.Name]
-	if _, err := p.runner.Run(ctx, execx.Command{Program: "defaults", Args: []string{"write", setting.domain, setting.key, setting.flag, value}, SensitiveArgs: sensitiveArgs(5), Mutation: true}); err != nil {
+	if _, err := p.runner.Run(ctx, execx.Command{Program: "defaults", Args: []string{"write", setting.domain, setting.key, setting.flag, value}, SensitiveArgs: sensitiveArgs(4), Mutation: true}); err != nil {
 		return err
 	}
 	if setting.restart != "" {

@@ -209,43 +209,48 @@ func TestProviderApplyMarksConfigDerivedArgumentsSensitive(t *testing.T) {
 	tests := []struct {
 		name      string
 		apply     func(*execx.FakeRunner) error
-		command   int
-		positions []int
+		secret    string
+		positions map[int][]int
 	}{
 		{
 			name: "homebrew cask",
 			apply: func(runner *execx.FakeRunner) error {
 				return NewHomebrew(config.Config{}, runner).Apply(context.Background(), core.Change{Resource: core.ResourceID{Provider: "homebrew", Type: "cask", Name: "private.cask"}})
 			},
-			positions: []int{2},
+			secret:    "private.cask",
+			positions: map[int][]int{0: {2}},
 		},
 		{
 			name: "mise selector",
 			apply: func(runner *execx.FakeRunner) error {
 				return NewMise(config.Config{Mise: config.Mise{Tools: map[string]string{"node": "stable"}}}, runner).Apply(context.Background(), core.Change{Resource: core.ResourceID{Provider: "mise", Type: "tool", Name: "node"}})
 			},
-			positions: []int{1},
+			secret:    "node@stable",
+			positions: map[int][]int{0: {1}, 1: {2}},
 		},
 		{
 			name: "git setting",
 			apply: func(runner *execx.FakeRunner) error {
 				return NewGit(config.Config{Git: config.Git{DefaultBranch: &branch}}, runner).Apply(context.Background(), core.Change{Resource: core.ResourceID{Provider: "git", Type: "setting", Name: "init.defaultBranch"}})
 			},
-			positions: []int{2, 3},
+			secret:    "trunk",
+			positions: map[int][]int{0: {2, 3}},
 		},
 		{
 			name: "vscode extension",
 			apply: func(runner *execx.FakeRunner) error {
 				return NewVSCode(config.Config{VSCode: config.VSCode{Extensions: []string{"private.extension"}}}, runner).Apply(context.Background(), core.Change{Resource: core.ResourceID{Provider: "vscode", Type: "extension", Name: "private.extension"}})
 			},
-			positions: []int{1},
+			secret:    "private.extension",
+			positions: map[int][]int{0: {1}},
 		},
 		{
 			name: "macos value",
 			apply: func(runner *execx.FakeRunner) error {
 				return NewMacOS(config.Config{MacOS: config.MacOS{ScreenshotLocation: &value}}, runner).Apply(context.Background(), core.Change{Resource: core.ResourceID{Provider: "macos", Type: "setting", Name: "screenshot_location"}})
 			},
-			positions: []int{5},
+			secret:    value,
+			positions: map[int][]int{0: {4}},
 		},
 	}
 
@@ -255,12 +260,19 @@ func TestProviderApplyMarksConfigDerivedArgumentsSensitive(t *testing.T) {
 			if err := test.apply(runner); err != nil {
 				t.Fatalf("Apply() error = %v", err)
 			}
-			if len(runner.Commands) <= test.command {
-				t.Fatalf("commands = %+v, want command %d", runner.Commands, test.command)
+			for commandIndex, positions := range test.positions {
+				if len(runner.Commands) <= commandIndex {
+					t.Fatalf("commands = %+v, want command %d", runner.Commands, commandIndex)
+				}
+				for _, position := range positions {
+					if !runner.Commands[commandIndex].SensitiveArgs[position] {
+						t.Fatalf("command %s did not redact argument %d", runner.Commands[commandIndex].String(), position)
+					}
+				}
 			}
-			for _, position := range test.positions {
-				if !runner.Commands[test.command].SensitiveArgs[position] {
-					t.Fatalf("command %s did not redact argument %d", runner.Commands[test.command].String(), position)
+			for _, command := range runner.Commands {
+				if rendered := command.String(); strings.Contains(rendered, test.secret) {
+					t.Fatalf("rendered command leaks config-derived value %q: %s", test.secret, rendered)
 				}
 			}
 		})
