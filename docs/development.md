@@ -7,10 +7,12 @@ Devstrap is a Go module targeting Go 1.26. Keep the declarative safety model int
 Install Go 1.26, `golangci-lint`, and `govulncheck`, then run the same quality gates used in CI:
 
 ```sh
+go mod verify
 make format-check
 make vet
 make test
 make test-race
+make build
 make lint
 make vuln
 ```
