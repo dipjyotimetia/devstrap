@@ -40,6 +40,7 @@ type options struct {
 	parallelism                int
 	discoverConfig             func(string) (string, error)
 	exportState                func(context.Context) (config.Config, error)
+	providerFactory            func(config.Config, bool, *slog.Logger) ([]engine.Provider, map[string]engine.Provider)
 }
 type CodedError struct {
 	Code core.ExitCode
@@ -57,7 +58,31 @@ func ExitCode(err error) int {
 }
 
 func NewRoot(in io.Reader, out, errOut io.Writer) *cobra.Command {
-	o := &options{parallelism: 4}
+	return newRoot(in, out, errOut, nil)
+}
+
+func newRoot(in io.Reader, out, errOut io.Writer, overrides *options) *cobra.Command {
+	o := &options{parallelism: 4, logLevel: "warn", logFormat: "json", discoverConfig: config.Discover, providerFactory: defaultProviderSet}
+	if overrides != nil {
+		if overrides.parallelism != 0 {
+			o.parallelism = overrides.parallelism
+		}
+		if overrides.discoverConfig != nil {
+			o.discoverConfig = overrides.discoverConfig
+		}
+		if overrides.exportState != nil {
+			o.exportState = overrides.exportState
+		}
+		if overrides.providerFactory != nil {
+			o.providerFactory = overrides.providerFactory
+		}
+		if overrides.logLevel != "" {
+			o.logLevel = overrides.logLevel
+		}
+		if overrides.logFormat != "" {
+			o.logFormat = overrides.logFormat
+		}
+	}
 	root := &cobra.Command{Use: "devstrap", Short: "Declarative macOS workstation setup", SilenceUsage: true, SilenceErrors: true}
 	root.SetIn(in)
 	root.SetOut(out)
@@ -68,8 +93,8 @@ func NewRoot(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	root.PersistentFlags().BoolVar(&o.dryRun, "dry-run", false, "show mutations without executing them")
 	root.PersistentFlags().BoolVarP(&o.yes, "yes", "y", false, "approve apply without a prompt")
 	root.PersistentFlags().IntVarP(&o.parallelism, "parallelism", "p", 4, "maximum independent operations")
-	root.PersistentFlags().StringVar(&o.logLevel, "log-level", "warn", "structured log level: debug, info, warn, error")
-	root.PersistentFlags().StringVar(&o.logFormat, "log-format", "json", "structured log format: json or text")
+	root.PersistentFlags().StringVar(&o.logLevel, "log-level", o.logLevel, "structured log level: debug, info, warn, error")
+	root.PersistentFlags().StringVar(&o.logFormat, "log-format", o.logFormat, "structured log format: json or text")
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		logger, err := logging.New(logging.Options{Level: o.logLevel, Format: o.logFormat, Writer: cmd.ErrOrStderr()})
 		if err != nil {
@@ -95,7 +120,11 @@ func load(o *options) (config.Config, error) {
 	if err := requireMacOS(); err != nil {
 		return config.Config{}, err
 	}
-	path, err := config.Discover(o.configPath)
+	discover := o.discoverConfig
+	if discover == nil {
+		discover = config.Discover
+	}
+	path, err := discover(o.configPath)
 	if err != nil {
 		return config.Config{}, CodedError{core.ExitInvalid, err}
 	}
@@ -105,7 +134,7 @@ func load(o *options) (config.Config, error) {
 	}
 	return cfg, nil
 }
-func providerSet(cfg config.Config, dryRun bool, logger *slog.Logger) ([]engine.Provider, map[string]engine.Provider) {
+func defaultProviderSet(cfg config.Config, dryRun bool, logger *slog.Logger) ([]engine.Provider, map[string]engine.Provider) {
 	runner := execx.SystemRunner{DryRun: dryRun, Logger: logger.With("component", "runner")}
 	items := []engine.Provider{providers.NewHomebrew(cfg, runner), providers.NewMise(cfg, runner), providers.NewGit(cfg, runner), providers.NewGitHub(cfg, runner), providers.NewVSCode(cfg, runner), providers.NewMacOS(cfg, runner)}
 	byName := map[string]engine.Provider{}
@@ -119,7 +148,11 @@ func build(ctx context.Context, o *options) (core.Plan, map[string]engine.Provid
 	if err != nil {
 		return core.Plan{}, nil, err
 	}
-	all, byName := providerSet(cfg, o.dryRun, logging.FromContext(ctx))
+	factory := o.providerFactory
+	if factory == nil {
+		factory = defaultProviderSet
+	}
+	all, byName := factory(cfg, o.dryRun, logging.FromContext(ctx))
 	return engine.BuildPlan(ctx, all), byName, nil
 }
 
