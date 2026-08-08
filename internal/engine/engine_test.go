@@ -49,9 +49,21 @@ func TestDAGSkipsDependantsButContinuesIndependentNodes(t *testing.T) {
 }
 
 func TestDAGRejectsCycles(t *testing.T) {
-	result := Execute(context.Background(), []Node{{ID: "a", DependsOn: []string{"b"}}, {ID: "b", DependsOn: []string{"a"}}}, 1)
+	result := Execute(context.Background(), []Node{{ID: "a", DependsOn: []string{"b"}, Run: func(context.Context) error { return nil }}, {ID: "b", DependsOn: []string{"a"}, Run: func(context.Context) error { return nil }}}, 1)
 	if result.Err == nil {
 		t.Fatal("expected cycle error")
+	}
+}
+
+func TestDAGCycleEmitsStructuredExecutionFailure(t *testing.T) {
+	var output bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&output, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	result := Execute(logging.WithLogger(context.Background(), logger), []Node{{ID: "a", DependsOn: []string{"b"}, Run: func(context.Context) error { return nil }}, {ID: "b", DependsOn: []string{"a"}, Run: func(context.Context) error { return nil }}}, 1)
+	if result.Err == nil {
+		t.Fatal("expected cycle error")
+	}
+	if got := output.String(); !strings.Contains(got, `"msg":"execution_failed"`) || !strings.Contains(got, `"reason":"dependency_cycle"`) {
+		t.Fatalf("unexpected log: %s", got)
 	}
 }
 
@@ -61,6 +73,17 @@ func TestBuildPlanEmitsSummaryThroughContextLogger(t *testing.T) {
 	BuildPlan(logging.WithLogger(context.Background(), logger), []Provider{fakeProvider{name: "safe"}})
 	if got := output.String(); !strings.Contains(got, `"msg":"plan_finished"`) || !strings.Contains(got, `"change_count"`) || strings.Contains(got, "secret") {
 		t.Fatalf("unexpected log: %s", got)
+	}
+}
+
+func TestBuildPlanDoesNotDetectOrPlanAnUnavailableProvider(t *testing.T) {
+	provider := &unavailableProvider{}
+	plan := BuildPlan(context.Background(), []Provider{provider})
+	if provider.detected || provider.planned {
+		t.Fatalf("unavailable provider was invoked: %+v", provider)
+	}
+	if len(plan.Diagnostics) != 1 || plan.Diagnostics[0].Severity != "error" {
+		t.Fatalf("diagnostics=%+v", plan.Diagnostics)
 	}
 }
 
@@ -80,3 +103,20 @@ func (f fakeProvider) Plan(context.Context, []core.Resource) ([]core.Change, []c
 }
 func (f fakeProvider) Apply(context.Context, core.Change) error  { return nil }
 func (f fakeProvider) Verify(context.Context, core.Change) error { return nil }
+
+type unavailableProvider struct{ detected, planned bool }
+
+func (*unavailableProvider) Name() string { return "unavailable" }
+func (*unavailableProvider) Availability(context.Context) core.Diagnostic {
+	return core.Diagnostic{Provider: "unavailable", Severity: "error", Message: "missing prerequisite"}
+}
+func (p *unavailableProvider) Detect(context.Context) ([]core.Resource, []core.Diagnostic, error) {
+	p.detected = true
+	return nil, nil, nil
+}
+func (p *unavailableProvider) Plan(context.Context, []core.Resource) ([]core.Change, []core.Diagnostic, error) {
+	p.planned = true
+	return nil, nil, nil
+}
+func (*unavailableProvider) Apply(context.Context, core.Change) error  { return nil }
+func (*unavailableProvider) Verify(context.Context, core.Change) error { return nil }

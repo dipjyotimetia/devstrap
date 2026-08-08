@@ -17,6 +17,8 @@ type Options struct {
 	Writer io.Writer
 }
 
+var fallbackLogger = slog.New(slog.NewTextHandler(io.Discard, nil))
+
 func New(options Options) (*slog.Logger, error) {
 	level := new(slog.LevelVar)
 	if err := level.UnmarshalText([]byte(strings.ToUpper(options.Level))); err != nil {
@@ -53,5 +55,5 @@ func FromContext(ctx context.Context) *slog.Logger {
 	if logger, ok := ctx.Value(contextKey{}).(*slog.Logger); ok && logger != nil {
 		return logger
 	}
-	return slog.Default()
+	return fallbackLogger
 }

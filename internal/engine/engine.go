@@ -57,6 +57,10 @@ func BuildPlan(ctx context.Context, providers []Provider) core.Plan {
 	for _, provider := range providers {
 		if diagnostic := provider.Availability(ctx); diagnostic.Message != "" {
 			plan.Diagnostics = append(plan.Diagnostics, diagnostic)
+			if diagnostic.Severity == "error" {
+				logger.Warn("provider_unavailable", "provider", provider.Name())
+				continue
+			}
 		}
 		actual, diagnostics, err := provider.Detect(ctx)
 		plan.Diagnostics = append(plan.Diagnostics, diagnostics...)
@@ -215,6 +219,7 @@ func Execute(ctx context.Context, nodes []Node, parallelism int) ExecutionResult
 	}
 	for id := range byID {
 		if _, settled := status[id]; !settled && remaining[id] > 0 {
+			logger.Error("execution_failed", "reason", "dependency_cycle", "duration_ms", time.Since(started).Milliseconds())
 			return ExecutionResult{Err: fmt.Errorf("dependency cycle detected"), Completed: result.Completed, Failed: result.Failed, Skipped: result.Skipped}
 		}
 	}
