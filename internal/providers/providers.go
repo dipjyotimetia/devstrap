@@ -106,7 +106,7 @@ func (p *Homebrew) Apply(ctx context.Context, change core.Change) error {
 		args = append(args, "--cask")
 	}
 	args = append(args, change.Resource.Name)
-	_, err := p.runner.Run(ctx, execx.Command{Program: "brew", Args: args, Mutation: true})
+	_, err := p.runner.Run(ctx, execx.Command{Program: "brew", Args: args, SensitiveArgs: sensitiveArgs(len(args) - 1), Mutation: true})
 	return err
 }
 func (p *Homebrew) Verify(ctx context.Context, change core.Change) error {
@@ -153,10 +153,14 @@ func (p *Mise) Detect(ctx context.Context) ([]core.Resource, []core.Diagnostic, 
 	for _, tool := range tools {
 		wanted := p.cfg.Mise.Tools[tool]
 		value := ""
-		if hasMiseVersion(installed[tool], wanted) && hasMiseVersion(global[tool], wanted) {
+		resolved, selected := requestedMiseVersion(global[tool], wanted)
+		if selected && hasMiseVersion(installed[tool], resolved) {
 			value = wanted
 		} else {
-			value = firstMiseVersion(global[tool])
+			value = firstRequestedMiseVersion(global[tool])
+			if value == "" || value == wanted {
+				value = firstMiseVersion(global[tool])
+			}
 			if value == "" || value == wanted {
 				value = firstMiseVersion(installed[tool])
 			}
@@ -178,7 +182,7 @@ func (p *Mise) Plan(_ context.Context, actual []core.Resource) ([]core.Change, [
 func (p *Mise) Apply(ctx context.Context, change core.Change) error {
 	wanted := p.cfg.Mise.Tools[change.Resource.Name]
 	for _, args := range [][]string{{"install", change.Resource.Name + "@" + wanted}, {"use", "--global", change.Resource.Name + "@" + wanted}} {
-		if _, err := p.runner.Run(ctx, execx.Command{Program: "mise", Args: args, Mutation: true}); err != nil {
+		if _, err := p.runner.Run(ctx, execx.Command{Program: "mise", Args: args, SensitiveArgs: sensitiveArgs(1), Mutation: true}); err != nil {
 			return err
 		}
 	}
@@ -218,7 +222,7 @@ func (p *Git) Detect(ctx context.Context) ([]core.Resource, []core.Diagnostic, e
 	}
 	result := []core.Resource{}
 	for _, key := range sorted(mapStringKeys(p.desired())) {
-		output, err := p.command(ctx, "git", "config", "--global", "--get", key)
+		output, err := p.runner.Run(ctx, execx.Command{Program: "git", Args: []string{"config", "--global", "--get", key}, SensitiveArgs: sensitiveArgs(3)})
 		if err != nil {
 			if !isAbsent(output) {
 				return nil, nil, err
@@ -239,7 +243,7 @@ func (p *Git) Plan(_ context.Context, actual []core.Resource) ([]core.Change, []
 	return changesForDesired(actual, desired), nil, nil
 }
 func (p *Git) Apply(ctx context.Context, change core.Change) error {
-	_, err := p.runner.Run(ctx, execx.Command{Program: "git", Args: []string{"config", "--global", change.Resource.Name, p.desired()[change.Resource.Name]}, Mutation: true})
+	_, err := p.runner.Run(ctx, execx.Command{Program: "git", Args: []string{"config", "--global", change.Resource.Name, p.desired()[change.Resource.Name]}, SensitiveArgs: sensitiveArgs(2, 3), Mutation: true})
 	return err
 }
 func (p *Git) Verify(ctx context.Context, change core.Change) error {
@@ -304,7 +308,7 @@ func (p *VSCode) Plan(_ context.Context, actual []core.Resource) ([]core.Change,
 	return changesForDesired(actual, desired), nil, nil
 }
 func (p *VSCode) Apply(ctx context.Context, change core.Change) error {
-	_, err := p.runner.Run(ctx, execx.Command{Program: "code", Args: []string{"--install-extension", change.Resource.Name}, Mutation: true})
+	_, err := p.runner.Run(ctx, execx.Command{Program: "code", Args: []string{"--install-extension", change.Resource.Name}, SensitiveArgs: sensitiveArgs(1), Mutation: true})
 	return err
 }
 func (p *VSCode) Verify(ctx context.Context, change core.Change) error {
@@ -396,7 +400,7 @@ func (p *MacOS) Apply(ctx context.Context, change core.Change) error {
 		return fmt.Errorf("unsupported macOS setting %q", change.Resource.Name)
 	}
 	value := p.desired()[change.Resource.Name]
-	if _, err := p.runner.Run(ctx, execx.Command{Program: "defaults", Args: []string{"write", setting.domain, setting.key, setting.flag, value}, Mutation: true}); err != nil {
+	if _, err := p.runner.Run(ctx, execx.Command{Program: "defaults", Args: []string{"write", setting.domain, setting.key, setting.flag, value}, SensitiveArgs: sensitiveArgs(5), Mutation: true}); err != nil {
 		return err
 	}
 	if setting.restart != "" {
@@ -433,7 +437,8 @@ func changesForDesired(actual []core.Resource, desired map[core.ResourceID]strin
 func isAbsent(result execx.Result) bool { return result.ExitCode == 1 }
 
 type miseTool struct {
-	Version string `json:"version"`
+	RequestedVersion string `json:"requested_version"`
+	Version          string `json:"version"`
 }
 
 func parseMiseTools(value string) (map[string][]miseTool, error) {
@@ -453,6 +458,26 @@ func hasMiseVersion(versions []miseTool, wanted string) bool {
 	return false
 }
 
+func requestedMiseVersion(versions []miseTool, wanted string) (string, bool) {
+	for _, version := range versions {
+		if strings.TrimSpace(version.RequestedVersion) == wanted {
+			if resolved := strings.TrimSpace(version.Version); resolved != "" {
+				return resolved, true
+			}
+		}
+	}
+	return "", false
+}
+
+func firstRequestedMiseVersion(versions []miseTool) string {
+	for _, version := range versions {
+		if value := strings.TrimSpace(version.RequestedVersion); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 func firstMiseVersion(versions []miseTool) string {
 	for _, version := range versions {
 		if value := strings.TrimSpace(version.Version); value != "" {
@@ -460,6 +485,14 @@ func firstMiseVersion(versions []miseTool) string {
 		}
 	}
 	return ""
+}
+
+func sensitiveArgs(positions ...int) map[int]bool {
+	values := make(map[int]bool, len(positions))
+	for _, position := range positions {
+		values[position] = true
+	}
+	return values
 }
 
 func verifyValue(actual []core.Resource, id core.ResourceID, wanted string) error {

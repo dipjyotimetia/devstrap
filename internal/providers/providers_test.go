@@ -103,7 +103,7 @@ func TestProvidersDetectUnavailablePrerequisiteWithoutPlanningChanges(t *testing
 	}
 }
 
-func TestMiseDetectUsesExactGlobalJSONSelection(t *testing.T) {
+func TestMiseDetectRejectsRequestedVersionPrefix(t *testing.T) {
 	runner := &execx.FakeRunner{RunFunc: func(_ context.Context, command execx.Command) (execx.Result, error) {
 		switch strings.Join(command.Args, " ") {
 		case "--version":
@@ -111,7 +111,7 @@ func TestMiseDetectUsesExactGlobalJSONSelection(t *testing.T) {
 		case "ls --installed --json":
 			return execx.Result{Stdout: `{"go":[{"version":"1.26.9"}]}`}, nil
 		case "ls --global --json":
-			return execx.Result{Stdout: `{"go":[{"version":"1.26.9"}]}`}, nil
+			return execx.Result{Stdout: `{"go":[{"requested_version":"1.26.9","version":"1.26.9"}]}`}, nil
 		default:
 			t.Fatalf("unexpected command: %s", command.String())
 			return execx.Result{}, nil
@@ -133,6 +133,137 @@ func TestMiseDetectUsesExactGlobalJSONSelection(t *testing.T) {
 	}
 	if len(diagnostics) != 0 || len(changes) != 1 || changes[0].Action != core.ActionUpdate || changes[0].Before != "1.26.9" || changes[0].After != "1.26" {
 		t.Fatalf("Plan() = changes=%+v diagnostics=%+v, want update from 1.26.9 to 1.26", changes, diagnostics)
+	}
+}
+
+func TestMiseConvergesRequestedGlobalSelectorToInstalledResolution(t *testing.T) {
+	runner := &execx.FakeRunner{RunFunc: func(_ context.Context, command execx.Command) (execx.Result, error) {
+		switch strings.Join(command.Args, " ") {
+		case "--version":
+			return execx.Result{Stdout: "mise 2026.1.0\n"}, nil
+		case "ls --installed --json":
+			return execx.Result{Stdout: `{"node":[{"version":"22.4.0"}]}`}, nil
+		case "ls --global --json":
+			return execx.Result{Stdout: `{"node":[{"requested_version":"stable","version":"22.4.0"}]}`}, nil
+		default:
+			t.Fatalf("unexpected command: %s", command.String())
+			return execx.Result{}, nil
+		}
+	}}
+	provider := NewMise(config.Config{Mise: config.Mise{Tools: map[string]string{"node": "stable"}}}, runner)
+
+	actual, diagnostics, err := provider.Detect(context.Background())
+	if err != nil {
+		t.Fatalf("Detect() error = %v", err)
+	}
+	if len(diagnostics) != 0 || len(actual) != 1 || actual[0].Value != "stable" {
+		t.Fatalf("Detect() = resources=%+v diagnostics=%+v, want reconciled stable selector", actual, diagnostics)
+	}
+	changes, diagnostics, err := provider.Plan(context.Background(), actual)
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	if len(diagnostics) != 0 || len(changes) != 1 || changes[0].Action != core.ActionNoop {
+		t.Fatalf("Plan() = changes=%+v diagnostics=%+v, want stable no-op", changes, diagnostics)
+	}
+	if err := provider.Verify(context.Background(), core.Change{Resource: actual[0].ID, After: "stable"}); err != nil {
+		t.Fatalf("Verify() error = %v, want requested selector verification success", err)
+	}
+}
+
+func TestMiseConvergesRequestedNumericSelectorToInstalledResolution(t *testing.T) {
+	runner := &execx.FakeRunner{RunFunc: func(_ context.Context, command execx.Command) (execx.Result, error) {
+		switch strings.Join(command.Args, " ") {
+		case "--version":
+			return execx.Result{Stdout: "mise 2026.1.0\n"}, nil
+		case "ls --installed --json":
+			return execx.Result{Stdout: `{"go":[{"version":"1.26.9"}]}`}, nil
+		case "ls --global --json":
+			return execx.Result{Stdout: `{"go":[{"requested_version":"1.26","version":"1.26.9"}]}`}, nil
+		default:
+			t.Fatalf("unexpected command: %s", command.String())
+			return execx.Result{}, nil
+		}
+	}}
+	provider := NewMise(config.Config{Mise: config.Mise{Tools: map[string]string{"go": "1.26"}}}, runner)
+
+	actual, diagnostics, err := provider.Detect(context.Background())
+	if err != nil {
+		t.Fatalf("Detect() error = %v", err)
+	}
+	if len(diagnostics) != 0 || len(actual) != 1 || actual[0].Value != "1.26" {
+		t.Fatalf("Detect() = resources=%+v diagnostics=%+v, want reconciled 1.26 selector", actual, diagnostics)
+	}
+	changes, diagnostics, err := provider.Plan(context.Background(), actual)
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	if len(diagnostics) != 0 || len(changes) != 1 || changes[0].Action != core.ActionNoop {
+		t.Fatalf("Plan() = changes=%+v diagnostics=%+v, want 1.26 no-op", changes, diagnostics)
+	}
+}
+
+func TestProviderApplyMarksConfigDerivedArgumentsSensitive(t *testing.T) {
+	value := "/private/screenshot-location"
+	branch := "trunk"
+	tests := []struct {
+		name      string
+		apply     func(*execx.FakeRunner) error
+		command   int
+		positions []int
+	}{
+		{
+			name: "homebrew cask",
+			apply: func(runner *execx.FakeRunner) error {
+				return NewHomebrew(config.Config{}, runner).Apply(context.Background(), core.Change{Resource: core.ResourceID{Provider: "homebrew", Type: "cask", Name: "private.cask"}})
+			},
+			positions: []int{2},
+		},
+		{
+			name: "mise selector",
+			apply: func(runner *execx.FakeRunner) error {
+				return NewMise(config.Config{Mise: config.Mise{Tools: map[string]string{"node": "stable"}}}, runner).Apply(context.Background(), core.Change{Resource: core.ResourceID{Provider: "mise", Type: "tool", Name: "node"}})
+			},
+			positions: []int{1},
+		},
+		{
+			name: "git setting",
+			apply: func(runner *execx.FakeRunner) error {
+				return NewGit(config.Config{Git: config.Git{DefaultBranch: &branch}}, runner).Apply(context.Background(), core.Change{Resource: core.ResourceID{Provider: "git", Type: "setting", Name: "init.defaultBranch"}})
+			},
+			positions: []int{2, 3},
+		},
+		{
+			name: "vscode extension",
+			apply: func(runner *execx.FakeRunner) error {
+				return NewVSCode(config.Config{VSCode: config.VSCode{Extensions: []string{"private.extension"}}}, runner).Apply(context.Background(), core.Change{Resource: core.ResourceID{Provider: "vscode", Type: "extension", Name: "private.extension"}})
+			},
+			positions: []int{1},
+		},
+		{
+			name: "macos value",
+			apply: func(runner *execx.FakeRunner) error {
+				return NewMacOS(config.Config{MacOS: config.MacOS{ScreenshotLocation: &value}}, runner).Apply(context.Background(), core.Change{Resource: core.ResourceID{Provider: "macos", Type: "setting", Name: "screenshot_location"}})
+			},
+			positions: []int{5},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			runner := &execx.FakeRunner{}
+			if err := test.apply(runner); err != nil {
+				t.Fatalf("Apply() error = %v", err)
+			}
+			if len(runner.Commands) <= test.command {
+				t.Fatalf("commands = %+v, want command %d", runner.Commands, test.command)
+			}
+			for _, position := range test.positions {
+				if !runner.Commands[test.command].SensitiveArgs[position] {
+					t.Fatalf("command %s did not redact argument %d", runner.Commands[test.command].String(), position)
+				}
+			}
+		})
 	}
 }
 
