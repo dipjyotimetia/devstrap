@@ -1,4 +1,7 @@
-.PHONY: test test-race vet lint vuln build
+.PHONY: format-check test test-race vet lint vuln build release-check
+
+format-check:
+	test -z "$$(gofmt -l .)"
 
 test:
 	go test ./...
@@ -17,3 +20,6 @@ vuln:
 
 build:
 	go build ./cmd/devstrap
+
+release-check:
+	goreleaser check

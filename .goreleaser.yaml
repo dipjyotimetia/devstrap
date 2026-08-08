@@ -1,11 +1,14 @@
 version: 2
 
+project_name: devstrap
+
 before:
   hooks:
     - go test ./...
 
 builds:
-  - main: ./cmd/devstrap
+  - id: devstrap
+    main: ./cmd/devstrap
     binary: devstrap
     goos: [darwin]
     goarch: [arm64, amd64]
@@ -13,8 +16,12 @@ builds:
       - -s -w -X github.com/dipjyotimetia/devstrap/internal/cli.Version={{ .Version }}
 
 archives:
-  - formats: [tar.gz]
+  - ids: [devstrap]
+    formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
 
 checksum:
   name_template: checksums.txt
