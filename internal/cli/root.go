@@ -4,6 +4,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/huh"
@@ -26,13 +28,17 @@ import (
 	"github.com/dipjyotimetia/devstrap/internal/providers"
 )
 
-var Version = "dev"
+var (
+	Version     = "dev"
+	currentGOOS = runtime.GOOS
+)
 
 type options struct {
 	configPath                 string
 	logLevel, logFormat        string
 	json, noColor, dryRun, yes bool
 	parallelism                int
+	exportState                func(context.Context) (config.Config, error)
 }
 type CodedError struct {
 	Code core.ExitCode
@@ -79,8 +85,8 @@ func NewRoot(in io.Reader, out, errOut io.Writer) *cobra.Command {
 }
 
 func requireMacOS() error {
-	if runtime.GOOS != "darwin" {
-		return CodedError{core.ExitUnsupported, fmt.Errorf("devstrap v0.1 supports macOS only (running on %s)", runtime.GOOS)}
+	if currentGOOS != "darwin" {
+		return CodedError{core.ExitUnsupported, fmt.Errorf("devstrap v0.1 supports macOS only (running on %s)", currentGOOS)}
 	}
 	return nil
 }
@@ -242,49 +248,361 @@ func doctorCommand(o *options) *cobra.Command {
 func exportCommand(o *options) *cobra.Command {
 	var destination string
 	command := &cobra.Command{Use: "export", Short: "Export supported non-sensitive detected state", RunE: func(cmd *cobra.Command, args []string) error {
-		cfg, err := load(o)
+		activeConfig, err := discoverActiveConfig(o)
 		if err != nil {
 			return err
 		}
 		if destination == "" {
 			destination = "devstrap.generated.toml"
 		}
-		if _, err := os.Stat(destination); err == nil {
-			return CodedError{core.ExitInvalid, fmt.Errorf("refusing to overwrite %s", destination)}
-		}
-		if o.configPath != "" && filepath.Clean(destination) == filepath.Clean(o.configPath) {
+		if samePath(destination, activeConfig) {
 			return CodedError{core.ExitInvalid, fmt.Errorf("refusing to overwrite active configuration")}
 		}
-		if err := os.WriteFile(destination, []byte(exportTOML(cfg)), 0o600); err != nil {
+		if _, err := os.Lstat(destination); err == nil {
+			return CodedError{core.ExitInvalid, fmt.Errorf("refusing to overwrite %s", destination)}
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		state, err := o.detectExportState(cmd.Context())
+		if err != nil {
+			return err
+		}
+		if err := writeExport(destination, []byte(exportTOML(state))); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return CodedError{core.ExitInvalid, fmt.Errorf("refusing to overwrite %s", destination)}
+			}
+			return err
+		}
+		logging.FromContext(cmd.Context()).Info("export_finished", "output_path", destination)
 		_, writeErr := fmt.Fprintln(cmd.OutOrStdout(), destination)
 		return writeErr
 	}}
 	command.Flags().StringVarP(&destination, "output", "o", "", "output path (must not exist)")
 	return command
 }
+
+func discoverActiveConfig(o *options) (string, error) {
+	if err := requireMacOS(); err != nil {
+		return "", err
+	}
+	path, err := config.Discover(o.configPath)
+	if err != nil {
+		return "", CodedError{core.ExitInvalid, err}
+	}
+	return path, nil
+}
+
+func (o *options) detectExportState(ctx context.Context) (config.Config, error) {
+	if o.exportState != nil {
+		return o.exportState(ctx)
+	}
+	runner := execx.SystemRunner{Logger: logging.FromContext(ctx).With("component", "runner")}
+	return detectExportState(ctx, runner)
+}
+
+func writeExport(path string, data []byte) (err error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			_ = os.Remove(path)
+		}
+	}()
+	_, err = file.Write(data)
+	return err
+}
+
+func samePath(left, right string) bool {
+	canonicalLeft, leftErr := canonicalPath(left)
+	canonicalRight, rightErr := canonicalPath(right)
+	return leftErr == nil && rightErr == nil && canonicalLeft == canonicalRight
+}
+
+func canonicalPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved, nil
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err != nil {
+		return abs, nil
+	}
+	return filepath.Join(parent, filepath.Base(abs)), nil
+}
 func exportTOML(cfg config.Config) string {
 	var b strings.Builder
 	b.WriteString("version = 1\n")
-	if len(cfg.Homebrew.Formulae) > 0 {
+	if len(cfg.Homebrew.Formulae) > 0 || len(cfg.Homebrew.Casks) > 0 {
 		b.WriteString("[homebrew]\nformulae = [")
-		for i, name := range sortedStrings(cfg.Homebrew.Formulae) {
-			if i > 0 {
-				b.WriteString(", ")
-			}
-			fmt.Fprintf(&b, "%q", name)
-		}
+		b.WriteString(tomlStrings(cfg.Homebrew.Formulae))
+		b.WriteString("]\n")
+		b.WriteString("casks = [")
+		b.WriteString(tomlStrings(cfg.Homebrew.Casks))
 		b.WriteString("]\n")
 	}
 	if len(cfg.Mise.Tools) > 0 {
 		b.WriteString("[mise.tools]\n")
 		for _, name := range sortedStrings(mapKeys(cfg.Mise.Tools)) {
-			fmt.Fprintf(&b, "%s = %q\n", name, cfg.Mise.Tools[name])
+			fmt.Fprintf(&b, "%s = %s\n", tomlKey(name), tomlQuote(cfg.Mise.Tools[name]))
+		}
+	}
+	if cfg.Git.DefaultBranch != nil || cfg.Git.AutoCRLF != nil || cfg.Git.PullRebase != nil {
+		b.WriteString("[git]\n")
+		if cfg.Git.DefaultBranch != nil {
+			fmt.Fprintf(&b, "default_branch = %s\n", tomlQuote(*cfg.Git.DefaultBranch))
+		}
+		if cfg.Git.AutoCRLF != nil {
+			fmt.Fprintf(&b, "autocrlf = %s\n", tomlQuote(*cfg.Git.AutoCRLF))
+		}
+		if cfg.Git.PullRebase != nil {
+			fmt.Fprintf(&b, "pull_rebase = %t\n", *cfg.Git.PullRebase)
+		}
+	}
+	if cfg.VSCode.Install != nil || len(cfg.VSCode.Extensions) > 0 {
+		b.WriteString("[vscode]\n")
+		if cfg.VSCode.Install != nil {
+			fmt.Fprintf(&b, "install = %t\n", *cfg.VSCode.Install)
+		}
+		if len(cfg.VSCode.Extensions) > 0 {
+			b.WriteString("extensions = [")
+			b.WriteString(tomlStrings(cfg.VSCode.Extensions))
+			b.WriteString("]\n")
+		}
+	}
+	if cfg.MacOS.FinderShowAllFiles != nil || cfg.MacOS.DockAutohide != nil || cfg.MacOS.ScreenshotLocation != nil || cfg.MacOS.KeyRepeat != nil || cfg.MacOS.TrackpadTapToClick != nil {
+		b.WriteString("[macos]\n")
+		if cfg.MacOS.FinderShowAllFiles != nil {
+			fmt.Fprintf(&b, "finder_show_all_files = %t\n", *cfg.MacOS.FinderShowAllFiles)
+		}
+		if cfg.MacOS.DockAutohide != nil {
+			fmt.Fprintf(&b, "dock_autohide = %t\n", *cfg.MacOS.DockAutohide)
+		}
+		if cfg.MacOS.ScreenshotLocation != nil {
+			fmt.Fprintf(&b, "screenshot_location = %s\n", tomlQuote(*cfg.MacOS.ScreenshotLocation))
+		}
+		if cfg.MacOS.KeyRepeat != nil {
+			fmt.Fprintf(&b, "key_repeat = %d\n", *cfg.MacOS.KeyRepeat)
+		}
+		if cfg.MacOS.TrackpadTapToClick != nil {
+			fmt.Fprintf(&b, "trackpad_tap_to_click = %t\n", *cfg.MacOS.TrackpadTapToClick)
 		}
 	}
 	return b.String()
 }
+
+// detectExportState reads only the explicitly supported v0.1 settings. It
+// deliberately does not inspect generic Git configuration, GitHub auth, or
+// any provider configuration that could contain credentials.
+func detectExportState(ctx context.Context, runner execx.Runner) (config.Config, error) {
+	state := config.Config{Version: config.Version}
+
+	formulae, err := requiredOutput(ctx, runner, "brew", "list", "--formula", "--full-name")
+	if err != nil {
+		return config.Config{}, err
+	}
+	casks, err := requiredOutput(ctx, runner, "brew", "list", "--cask", "--full-name")
+	if err != nil {
+		return config.Config{}, err
+	}
+	state.Homebrew.Formulae = sortedUniqueStrings(outputLines(formulae))
+	state.Homebrew.Casks = sortedUniqueStrings(outputLines(casks))
+
+	mise, err := requiredOutput(ctx, runner, "mise", "ls", "--global", "--json")
+	if err != nil {
+		return config.Config{}, err
+	}
+	tools, err := parseMiseTools(mise)
+	if err != nil {
+		return config.Config{}, err
+	}
+	state.Mise.Tools = tools
+
+	if value, present, err := optionalOutput(ctx, runner, "git", "config", "--global", "--get", "init.defaultBranch"); err != nil {
+		return config.Config{}, err
+	} else if present {
+		state.Git.DefaultBranch = stringPointer(value)
+	}
+	if value, present, err := optionalOutput(ctx, runner, "git", "config", "--global", "--get", "core.autocrlf"); err != nil {
+		return config.Config{}, err
+	} else if present {
+		state.Git.AutoCRLF = stringPointer(value)
+	}
+	if value, present, err := optionalOutput(ctx, runner, "git", "config", "--global", "--get", "pull.rebase"); err != nil {
+		return config.Config{}, err
+	} else if present {
+		if parsed, ok := parseGitBool(value); ok {
+			state.Git.PullRebase = &parsed
+		}
+	}
+
+	if extensions, err := requiredOutput(ctx, runner, "code", "--list-extensions"); err != nil {
+		return config.Config{}, err
+	} else {
+		installed := true
+		state.VSCode.Install = &installed
+		state.VSCode.Extensions = sortedUniqueStrings(outputLines(extensions))
+	}
+
+	if value, present, err := optionalOutput(ctx, runner, "defaults", "read", "com.apple.finder", "AppleShowAllFiles"); err != nil {
+		return config.Config{}, err
+	} else if present {
+		if parsed, ok := parseDefaultsBool(value); ok {
+			state.MacOS.FinderShowAllFiles = &parsed
+		}
+	}
+	if value, present, err := optionalOutput(ctx, runner, "defaults", "read", "com.apple.dock", "autohide"); err != nil {
+		return config.Config{}, err
+	} else if present {
+		if parsed, ok := parseDefaultsBool(value); ok {
+			state.MacOS.DockAutohide = &parsed
+		}
+	}
+	if value, present, err := optionalOutput(ctx, runner, "defaults", "read", "com.apple.screencapture", "location"); err != nil {
+		return config.Config{}, err
+	} else if present {
+		state.MacOS.ScreenshotLocation = stringPointer(value)
+	}
+	if value, present, err := optionalOutput(ctx, runner, "defaults", "read", "NSGlobalDomain", "KeyRepeat"); err != nil {
+		return config.Config{}, err
+	} else if present {
+		if parsed, err := strconv.Atoi(value); err == nil {
+			state.MacOS.KeyRepeat = &parsed
+		}
+	}
+	if value, present, err := optionalOutput(ctx, runner, "defaults", "read", "com.apple.AppleMultitouchTrackpad", "Clicking"); err != nil {
+		return config.Config{}, err
+	} else if present {
+		if parsed, ok := parseDefaultsBool(value); ok {
+			state.MacOS.TrackpadTapToClick = &parsed
+		}
+	}
+
+	return state, nil
+}
+
+func requiredOutput(ctx context.Context, runner execx.Runner, program string, args ...string) (string, error) {
+	result, err := runner.Run(ctx, execx.Command{Program: program, Args: args})
+	if err != nil {
+		return "", fmt.Errorf("detect %s: %w", program, err)
+	}
+	return strings.TrimSpace(result.Stdout), nil
+}
+
+func optionalOutput(ctx context.Context, runner execx.Runner, program string, args ...string) (string, bool, error) {
+	result, err := runner.Run(ctx, execx.Command{Program: program, Args: args})
+	if err != nil {
+		if result.ExitCode == 1 {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("detect %s: %w", program, err)
+	}
+	value := strings.TrimSpace(result.Stdout)
+	return value, value != "", nil
+}
+
+func outputLines(value string) []string {
+	result := []string{}
+	for _, line := range strings.Split(value, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			result = append(result, line)
+		}
+	}
+	return result
+}
+
+func parseMiseTools(value string) (map[string]string, error) {
+	var listed map[string][]struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal([]byte(value), &listed); err != nil {
+		return nil, fmt.Errorf("parse mise global tools: %w", err)
+	}
+	tools := make(map[string]string, len(listed))
+	for name, versions := range listed {
+		if len(versions) != 1 || strings.TrimSpace(versions[0].Version) == "" {
+			continue
+		}
+		tools[name] = versions[0].Version
+	}
+	return tools, nil
+}
+
+func parseGitBool(value string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "true", "yes", "on", "1":
+		return true, true
+	case "false", "no", "off", "0":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func parseDefaultsBool(value string) (bool, bool) {
+	return parseGitBool(value)
+}
+
+func tomlStrings(values []string) string {
+	quoted := make([]string, 0, len(values))
+	for _, value := range sortedUniqueStrings(values) {
+		quoted = append(quoted, tomlQuote(value))
+	}
+	return strings.Join(quoted, ", ")
+}
+
+func tomlKey(value string) string {
+	if value == "" {
+		return tomlQuote(value)
+	}
+	for _, runeValue := range value {
+		if (runeValue < 'a' || runeValue > 'z') && (runeValue < 'A' || runeValue > 'Z') && (runeValue < '0' || runeValue > '9') && runeValue != '_' && runeValue != '-' {
+			return tomlQuote(value)
+		}
+	}
+	return value
+}
+
+func tomlQuote(value string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, runeValue := range strings.ToValidUTF8(value, "\uFFFD") {
+		switch runeValue {
+		case '\b':
+			b.WriteString(`\b`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		default:
+			if runeValue < 0x20 || runeValue == 0x7f {
+				fmt.Fprintf(&b, `\u%04X`, runeValue)
+			} else {
+				b.WriteRune(runeValue)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func stringPointer(value string) *string { return &value }
+
 func mapKeys(values map[string]string) []string {
 	result := make([]string, 0, len(values))
 	for key := range values {
@@ -294,6 +612,19 @@ func mapKeys(values map[string]string) []string {
 }
 func sortedStrings(values []string) []string {
 	result := append([]string(nil), values...)
+	sort.Strings(result)
+	return result
+}
+
+func sortedUniqueStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		if _, exists := seen[value]; !exists {
+			seen[value] = struct{}{}
+			result = append(result, value)
+		}
+	}
 	sort.Strings(result)
 	return result
 }
