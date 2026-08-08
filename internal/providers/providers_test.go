@@ -103,36 +103,125 @@ func TestProvidersDetectUnavailablePrerequisiteWithoutPlanningChanges(t *testing
 	}
 }
 
-func TestMiseDoesNotTreatVersionPrefixAsInstalledOrSelected(t *testing.T) {
+func TestMiseDetectUsesExactGlobalJSONSelection(t *testing.T) {
 	runner := &execx.FakeRunner{RunFunc: func(_ context.Context, command execx.Command) (execx.Result, error) {
 		switch strings.Join(command.Args, " ") {
 		case "--version":
 			return execx.Result{Stdout: "mise 2026.1.0\n"}, nil
-		case "ls --installed go":
-			return execx.Result{Stdout: "go 1.20.0\n"}, nil
-		case "current go":
-			return execx.Result{Stdout: "go 1.20.0\n"}, nil
+		case "ls --installed --json":
+			return execx.Result{Stdout: `{"go":[{"version":"1.26.9"}]}`}, nil
+		case "ls --global --json":
+			return execx.Result{Stdout: `{"go":[{"version":"1.26.9"}]}`}, nil
 		default:
 			t.Fatalf("unexpected command: %s", command.String())
 			return execx.Result{}, nil
 		}
 	}}
-	provider := NewMise(config.Config{Mise: config.Mise{Tools: map[string]string{"go": "1.2"}}}, runner)
+	provider := NewMise(config.Config{Mise: config.Mise{Tools: map[string]string{"go": "1.26"}}}, runner)
 
 	actual, diagnostics, err := provider.Detect(context.Background())
 
 	if err != nil {
 		t.Fatalf("Detect() error = %v", err)
 	}
-	if len(diagnostics) != 0 || len(actual) != 1 || actual[0].Value != "different" {
-		t.Fatalf("Detect() = resources=%+v diagnostics=%+v, want mismatched tool without diagnostics", actual, diagnostics)
+	if len(diagnostics) != 0 || len(actual) != 1 || actual[0].Value != "1.26.9" {
+		t.Fatalf("Detect() = resources=%+v diagnostics=%+v, want exact global version mismatch without diagnostics", actual, diagnostics)
 	}
 	changes, diagnostics, err := provider.Plan(context.Background(), actual)
 	if err != nil {
 		t.Fatalf("Plan() error = %v", err)
 	}
-	if len(diagnostics) != 0 || len(changes) != 1 || changes[0].Action != core.ActionUpdate || changes[0].After != "1.2" {
-		t.Fatalf("Plan() = changes=%+v diagnostics=%+v, want update to 1.2", changes, diagnostics)
+	if len(diagnostics) != 0 || len(changes) != 1 || changes[0].Action != core.ActionUpdate || changes[0].Before != "1.26.9" || changes[0].After != "1.26" {
+		t.Fatalf("Plan() = changes=%+v diagnostics=%+v, want update from 1.26.9 to 1.26", changes, diagnostics)
+	}
+}
+
+func TestGitVerifyRejectsMismatchedPresentSetting(t *testing.T) {
+	runner := &execx.FakeRunner{RunFunc: func(_ context.Context, command execx.Command) (execx.Result, error) {
+		switch strings.Join(command.Args, " ") {
+		case "--version":
+			return execx.Result{Stdout: "git version 2.50.0\n"}, nil
+		case "config --global --get init.defaultBranch":
+			return execx.Result{Stdout: "trunk\n"}, nil
+		default:
+			t.Fatalf("unexpected command: %s", command.String())
+			return execx.Result{}, nil
+		}
+	}}
+	provider := NewGit(config.Config{Git: config.Git{DefaultBranch: stringPointer("main")}}, runner)
+
+	err := provider.Verify(context.Background(), core.Change{Resource: core.ResourceID{Provider: "git", Type: "setting", Name: "init.defaultBranch"}, After: "main"})
+
+	if err == nil || !strings.Contains(err.Error(), "verification failed") {
+		t.Fatalf("Verify() error = %v, want value mismatch failure", err)
+	}
+}
+
+func TestMacOSVerifyRejectsMismatchedPresentSetting(t *testing.T) {
+	value := true
+	runner := &execx.FakeRunner{RunFunc: func(_ context.Context, command execx.Command) (execx.Result, error) {
+		switch strings.Join(command.Args, " ") {
+		case "help":
+			return execx.Result{}, nil
+		case "read com.apple.finder AppleShowAllFiles":
+			return execx.Result{Stdout: "0\n"}, nil
+		default:
+			t.Fatalf("unexpected command: %s", command.String())
+			return execx.Result{}, nil
+		}
+	}}
+	provider := NewMacOS(config.Config{MacOS: config.MacOS{FinderShowAllFiles: &value}}, runner)
+
+	err := provider.Verify(context.Background(), core.Change{Resource: core.ResourceID{Provider: "macos", Type: "setting", Name: "finder_show_all_files"}, After: "true"})
+
+	if err == nil || !strings.Contains(err.Error(), "verification failed") {
+		t.Fatalf("Verify() error = %v, want value mismatch failure", err)
+	}
+}
+
+func TestMiseVerifyRejectsMismatchedGlobalSelection(t *testing.T) {
+	runner := &execx.FakeRunner{RunFunc: func(_ context.Context, command execx.Command) (execx.Result, error) {
+		switch strings.Join(command.Args, " ") {
+		case "--version":
+			return execx.Result{Stdout: "mise 2026.1.0\n"}, nil
+		case "ls --installed --json":
+			return execx.Result{Stdout: `{"go":[{"version":"1.26"}]}`}, nil
+		case "ls --global --json":
+			return execx.Result{Stdout: `{"go":[{"version":"1.25"}]}`}, nil
+		default:
+			t.Fatalf("unexpected command: %s", command.String())
+			return execx.Result{}, nil
+		}
+	}}
+	provider := NewMise(config.Config{Mise: config.Mise{Tools: map[string]string{"go": "1.26"}}}, runner)
+
+	err := provider.Verify(context.Background(), core.Change{Resource: core.ResourceID{Provider: "mise", Type: "tool", Name: "go"}, After: "1.26"})
+
+	if err == nil || !strings.Contains(err.Error(), "verification failed") {
+		t.Fatalf("Verify() error = %v, want global selection mismatch failure", err)
+	}
+}
+
+func TestMiseVerifyRejectsMissingInstalledGlobalVersion(t *testing.T) {
+	runner := &execx.FakeRunner{RunFunc: func(_ context.Context, command execx.Command) (execx.Result, error) {
+		switch strings.Join(command.Args, " ") {
+		case "--version":
+			return execx.Result{Stdout: "mise 2026.1.0\n"}, nil
+		case "ls --installed --json":
+			return execx.Result{Stdout: `{"go":[{"version":"1.25"}]}`}, nil
+		case "ls --global --json":
+			return execx.Result{Stdout: `{"go":[{"version":"1.26"}]}`}, nil
+		default:
+			t.Fatalf("unexpected command: %s", command.String())
+			return execx.Result{}, nil
+		}
+	}}
+	provider := NewMise(config.Config{Mise: config.Mise{Tools: map[string]string{"go": "1.26"}}}, runner)
+
+	err := provider.Verify(context.Background(), core.Change{Resource: core.ResourceID{Provider: "mise", Type: "tool", Name: "go"}, After: "1.26"})
+
+	if err == nil || !strings.Contains(err.Error(), "verification failed") {
+		t.Fatalf("Verify() error = %v, want installed version mismatch failure", err)
 	}
 }
 

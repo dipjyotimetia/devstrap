@@ -179,6 +179,31 @@ func TestExportCommandWritesDetectedStateInsteadOfConfiguredState(t *testing.T) 
 	}
 }
 
+func TestExportCommandWritesDetectedStateWithoutAConfig(t *testing.T) {
+	setTestDarwin(t)
+	dir := t.TempDir()
+	outputPath := filepath.Join(dir, "devstrap.generated.toml")
+	command := exportCommand(&options{
+		discoverConfig: func(string) (string, error) {
+			return "", errors.New("no devstrap configuration found (create devstrap.toml or run devstrap init)")
+		},
+		exportState: func(context.Context) (config.Config, error) {
+			return config.Config{Version: config.Version, Homebrew: config.Homebrew{Formulae: []string{"detected-only"}}}, nil
+		},
+	})
+	command.SetArgs([]string{"--output", outputPath})
+	if err := command.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "detected-only") {
+		t.Fatalf("exported config = %q", got)
+	}
+}
+
 func TestExportCommandRefusesExistingOrActiveConfiguration(t *testing.T) {
 	setTestDarwin(t)
 	dir := t.TempDir()
@@ -238,3 +263,42 @@ func TestOptionalOutputIgnoresOnlyAbsentSettings(t *testing.T) {
 		t.Fatalf("optional output = present %t, error %v", present, err)
 	}
 }
+
+func TestWriteExportDoesNotDeleteAReplacementAfterWriteFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devstrap.generated.toml")
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := &replacingFailedWriter{path: path, file: file}
+	if err := writeExportFile(replacement, []byte("generated state")); err == nil {
+		t.Fatal("writeExportFile() error = nil, want write failure")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "replacement" {
+		t.Fatalf("replacement output = %q, want %q", got, "replacement")
+	}
+}
+
+type replacingFailedWriter struct {
+	path string
+	file *os.File
+}
+
+func (w *replacingFailedWriter) Write([]byte) (int, error) {
+	if err := w.file.Close(); err != nil {
+		return 0, err
+	}
+	if err := os.Remove(w.path); err != nil {
+		return 0, err
+	}
+	if err := os.WriteFile(w.path, []byte("replacement"), 0o600); err != nil {
+		return 0, err
+	}
+	return 0, errors.New("simulated write failure")
+}
+
+func (w *replacingFailedWriter) Close() error { return w.file.Close() }

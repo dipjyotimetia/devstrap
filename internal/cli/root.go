@@ -38,6 +38,7 @@ type options struct {
 	logLevel, logFormat        string
 	json, noColor, dryRun, yes bool
 	parallelism                int
+	discoverConfig             func(string) (string, error)
 	exportState                func(context.Context) (config.Config, error)
 }
 type CodedError struct {
@@ -248,14 +249,14 @@ func doctorCommand(o *options) *cobra.Command {
 func exportCommand(o *options) *cobra.Command {
 	var destination string
 	command := &cobra.Command{Use: "export", Short: "Export supported non-sensitive detected state", RunE: func(cmd *cobra.Command, args []string) error {
-		activeConfig, err := discoverActiveConfig(o)
+		activeConfig, err := o.activeConfigPath()
 		if err != nil {
 			return err
 		}
 		if destination == "" {
 			destination = "devstrap.generated.toml"
 		}
-		if samePath(destination, activeConfig) {
+		if activeConfig != "" && samePath(destination, activeConfig) {
 			return CodedError{core.ExitInvalid, fmt.Errorf("refusing to overwrite active configuration")}
 		}
 		if _, err := os.Lstat(destination); err == nil {
@@ -281,12 +282,19 @@ func exportCommand(o *options) *cobra.Command {
 	return command
 }
 
-func discoverActiveConfig(o *options) (string, error) {
+func (o *options) activeConfigPath() (string, error) {
 	if err := requireMacOS(); err != nil {
 		return "", err
 	}
-	path, err := config.Discover(o.configPath)
+	discover := config.Discover
+	if o.discoverConfig != nil {
+		discover = o.discoverConfig
+	}
+	path, err := discover(o.configPath)
 	if err != nil {
+		if o.configPath == "" && err.Error() == "no devstrap configuration found (create devstrap.toml or run devstrap init)" {
+			return "", nil
+		}
 		return "", CodedError{core.ExitInvalid, err}
 	}
 	return path, nil
@@ -300,21 +308,26 @@ func (o *options) detectExportState(ctx context.Context) (config.Config, error) 
 	return detectExportState(ctx, runner)
 }
 
-func writeExport(path string, data []byte) (err error) {
+// writeExport uses exclusive creation so it never follows or replaces an
+// existing output path. On a write failure the incomplete file is deliberately
+// retained: removing by path could delete a replacement created after us.
+func writeExport(path string, data []byte) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if closeErr := file.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			_ = os.Remove(path)
-		}
-	}()
-	_, err = file.Write(data)
-	return err
+	return writeExportFile(file, data)
+}
+
+func writeExportFile(file io.WriteCloser, data []byte) error {
+	written, err := file.Write(data)
+	if err == nil && written != len(data) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		return errors.Join(err, file.Close())
+	}
+	return file.Close()
 }
 
 func samePath(left, right string) bool {

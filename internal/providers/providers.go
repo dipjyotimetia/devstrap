@@ -3,6 +3,7 @@ package providers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -113,7 +114,7 @@ func (p *Homebrew) Verify(ctx context.Context, change core.Change) error {
 	if err != nil {
 		return err
 	}
-	return verifyPresent(actual, change.Resource)
+	return verifyValue(actual, change.Resource, change.After)
 }
 
 type Mise struct{ base }
@@ -127,22 +128,41 @@ func (p *Mise) Detect(ctx context.Context) ([]core.Resource, []core.Diagnostic, 
 	if diagnostic := p.Availability(ctx); diagnostic.Message != "" {
 		return nil, []core.Diagnostic{diagnostic}, nil
 	}
-	actual := []core.Resource{}
-	for _, tool := range sorted(mapStringKeys(p.cfg.Mise.Tools)) {
+	tools := sorted(mapStringKeys(p.cfg.Mise.Tools))
+	if len(tools) == 0 {
+		return []core.Resource{}, nil, nil
+	}
+	installedOutput, err := p.command(ctx, "mise", "ls", "--installed", "--json")
+	if err != nil {
+		return nil, nil, err
+	}
+	installed, err := parseMiseTools(installedOutput.Stdout)
+	if err != nil {
+		return nil, nil, err
+	}
+	globalOutput, err := p.command(ctx, "mise", "ls", "--global", "--json")
+	if err != nil {
+		return nil, nil, err
+	}
+	global, err := parseMiseTools(globalOutput.Stdout)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	actual := make([]core.Resource, 0, len(tools))
+	for _, tool := range tools {
 		wanted := p.cfg.Mise.Tools[tool]
-		installed, err := p.command(ctx, "mise", "ls", "--installed", tool)
-		if err != nil && !isAbsent(installed) {
-			return nil, nil, err
-		}
-		current, err := p.command(ctx, "mise", "current", tool)
-		if err != nil && !isAbsent(current) {
-			return nil, nil, err
-		}
 		value := ""
-		if matchesMiseVersion(installed.Stdout, wanted) && matchesMiseVersion(current.Stdout, wanted) {
+		if hasMiseVersion(installed[tool], wanted) && hasMiseVersion(global[tool], wanted) {
 			value = wanted
-		} else if strings.TrimSpace(installed.Stdout) != "" || strings.TrimSpace(current.Stdout) != "" {
-			value = "different"
+		} else {
+			value = firstMiseVersion(global[tool])
+			if value == "" || value == wanted {
+				value = firstMiseVersion(installed[tool])
+			}
+			if value == wanted {
+				value = ""
+			}
 		}
 		actual = append(actual, resource(p.Name(), "tool", tool, value))
 	}
@@ -169,7 +189,7 @@ func (p *Mise) Verify(ctx context.Context, change core.Change) error {
 	if err != nil {
 		return err
 	}
-	return verifyPresent(actual, change.Resource)
+	return verifyValue(actual, change.Resource, change.After)
 }
 
 type Git struct{ base }
@@ -227,7 +247,7 @@ func (p *Git) Verify(ctx context.Context, change core.Change) error {
 	if err != nil {
 		return err
 	}
-	return verifyPresent(actual, change.Resource)
+	return verifyValue(actual, change.Resource, change.After)
 }
 
 type GitHub struct{ base }
@@ -292,7 +312,7 @@ func (p *VSCode) Verify(ctx context.Context, change core.Change) error {
 	if err != nil {
 		return err
 	}
-	return verifyPresent(actual, change.Resource)
+	return verifyValue(actual, change.Resource, change.After)
 }
 
 type macSetting struct{ name, domain, key, flag, restart string }
@@ -390,7 +410,7 @@ func (p *MacOS) Verify(ctx context.Context, change core.Change) error {
 	if err != nil {
 		return err
 	}
-	return verifyPresent(actual, change.Resource)
+	return verifyValue(actual, change.Resource, change.After)
 }
 
 func changesForDesired(actual []core.Resource, desired map[core.ResourceID]string) []core.Change {
@@ -412,39 +432,39 @@ func changesForDesired(actual []core.Resource, desired map[core.ResourceID]strin
 
 func isAbsent(result execx.Result) bool { return result.ExitCode == 1 }
 
-func matchesMiseVersion(output, wanted string) bool {
-	for _, field := range strings.Fields(output) {
-		candidate := strings.Trim(strings.TrimPrefix(field, "@"), "(),")
-		if candidate == wanted || isVersionPrefix(candidate, wanted) {
+type miseTool struct {
+	Version string `json:"version"`
+}
+
+func parseMiseTools(value string) (map[string][]miseTool, error) {
+	var tools map[string][]miseTool
+	if err := json.Unmarshal([]byte(value), &tools); err != nil {
+		return nil, fmt.Errorf("parse mise tool state: %w", err)
+	}
+	return tools, nil
+}
+
+func hasMiseVersion(versions []miseTool, wanted string) bool {
+	for _, version := range versions {
+		if strings.TrimSpace(version.Version) == wanted {
 			return true
 		}
 	}
 	return false
 }
 
-func isVersionPrefix(candidate, wanted string) bool {
-	if wanted == "" || !isNumericVersion(wanted) {
-		return false
+func firstMiseVersion(versions []miseTool) string {
+	for _, version := range versions {
+		if value := strings.TrimSpace(version.Version); value != "" {
+			return value
+		}
 	}
-	return strings.HasPrefix(candidate, wanted+".") && isNumericVersion(candidate)
+	return ""
 }
 
-func isNumericVersion(value string) bool {
-	for _, part := range strings.Split(value, ".") {
-		if part == "" {
-			return false
-		}
-		for _, rune := range part {
-			if rune < '0' || rune > '9' {
-				return false
-			}
-		}
-	}
-	return true
-}
-func verifyPresent(actual []core.Resource, id core.ResourceID) error {
+func verifyValue(actual []core.Resource, id core.ResourceID, wanted string) error {
 	for _, item := range actual {
-		if item.ID == id && item.State == core.StatePresent {
+		if item.ID == id && item.State == core.StatePresent && item.Value == wanted {
 			return nil
 		}
 	}
