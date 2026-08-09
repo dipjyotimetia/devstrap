@@ -15,7 +15,7 @@ Command arguments and sensitive plan values are redacted in structured logs and 
 ## Mutation boundaries
 
 - `plan`, `status`, `diff`, `doctor`, and `validate` do not mutate the workstation.
-- `apply` requires an interactive confirmation unless `--yes` is supplied.
+- `apply` requires an interactive Huh confirmation unless `--yes` is supplied; `--accessible` opts into Huh's form-level screen-reader mode.
 - Non-interactive apply without `--yes` fails rather than guessing consent.
 - Devstrap does not remove packages that are not declared.
 - It does not install Homebrew remotely or run arbitrary remote scripts.
