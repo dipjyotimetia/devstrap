@@ -46,3 +46,40 @@ func TestRenderPlanRendersTypedDiagnostic(t *testing.T) {
 		t.Fatalf("output = %q", got)
 	}
 }
+
+func TestRenderDiffShowsDesiredAndActualValues(t *testing.T) {
+	plan := core.Plan{SchemaVersion: core.JSONSchemaVersion, Changes: []core.Change{
+		{Resource: core.ResourceID{Provider: "mise", Type: "tool", Name: "go"}, Action: core.ActionNoop, Before: "1.26", After: "1.26"},
+		{Resource: core.ResourceID{Provider: "git", Type: "setting", Name: "init.defaultBranch"}, Action: core.ActionUpdate, Before: "master", After: "main"},
+	}}
+	var rendered bytes.Buffer
+	if err := RenderDiff(&rendered, plan, false); err != nil {
+		t.Fatal(err)
+	}
+	text := rendered.String()
+	for _, expected := range []string{"RESOURCE", "DESIRED", "ACTUAL", "git.setting.init.defaultBranch", "main", "master", "mise.tool.go", "1.26"} {
+		if !strings.Contains(text, expected) {
+			t.Fatalf("diff output missing %q: %q", expected, text)
+		}
+	}
+}
+
+func TestRenderStatusSummarizesProviderHealthAndDrift(t *testing.T) {
+	plan := core.Plan{SchemaVersion: core.JSONSchemaVersion,
+		Changes: []core.Change{
+			{Resource: core.ResourceID{Provider: "git", Type: "setting", Name: "core.autocrlf"}, Action: core.ActionNoop},
+			{Resource: core.ResourceID{Provider: "mise", Type: "tool", Name: "go"}, Action: core.ActionUpdate},
+		},
+		Diagnostics: []core.Diagnostic{{Provider: "github", Status: core.DiagnosticWarning, Title: "GitHub CLI is not authenticated"}},
+	}
+	var rendered bytes.Buffer
+	if err := RenderStatus(&rendered, plan, []string{"git", "github", "mise"}, false); err != nil {
+		t.Fatal(err)
+	}
+	text := rendered.String()
+	for _, expected := range []string{"Provider", "git", "healthy", "github", "warning", "mise", "drift", "Managed resources: 2", "Drifted resources: 1", "Errors: 0"} {
+		if !strings.Contains(text, expected) {
+			t.Fatalf("status output missing %q: %q", expected, text)
+		}
+	}
+}

@@ -43,6 +43,7 @@ type Git struct {
 	PullRebase    *bool   `toml:"pull_rebase"`
 }
 type GitHub struct {
+	CLI      *bool `toml:"cli"`
 	Required *bool `toml:"required"`
 }
 type VSCode struct {
@@ -105,6 +106,9 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	if err := normalizePackageRepresentations(resolved); err != nil {
+		return Config{}, err
+	}
+	if err := normalizeMacOSAliases(resolved); err != nil {
 		return Config{}, err
 	}
 	var encoded bytes.Buffer
@@ -286,7 +290,7 @@ func validateRaw(raw map[string]any) error {
 	if github, err := optionalTable(raw, "github"); err != nil {
 		return err
 	} else if github != nil {
-		if err := rejectUnknown(github, "github", "required"); err != nil {
+		if err := rejectUnknown(github, "github", "cli", "required"); err != nil {
 			return err
 		}
 	}
@@ -303,7 +307,7 @@ func validateRaw(raw map[string]any) error {
 	if macos, err := optionalTable(raw, "macos"); err != nil {
 		return err
 	} else if macos != nil {
-		if err := rejectUnknown(macos, "macos", "finder_show_all_files", "dock_autohide", "screenshot_location", "key_repeat", "trackpad_tap_to_click"); err != nil {
+		if err := rejectUnknown(macos, "macos", "finder_show_all_files", "show_hidden_files", "dock_autohide", "screenshot_location", "key_repeat", "trackpad_tap_to_click"); err != nil {
 			return err
 		}
 	}
@@ -336,6 +340,26 @@ func normalizePackageRepresentations(raw map[string]any) error {
 			container[declaration.key] = packages
 		}
 	}
+	return nil
+}
+
+// normalizeMacOSAliases keeps the public v0.1 spelling for hidden Finder
+// files while retaining the established internal/provider-facing field name.
+func normalizeMacOSAliases(raw map[string]any) error {
+	macos, ok := raw["macos"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	const alias, canonical = "show_hidden_files", "finder_show_all_files"
+	value, aliased := macos[alias]
+	if !aliased {
+		return nil
+	}
+	if _, exists := macos[canonical]; exists {
+		return fmt.Errorf("ambiguous macOS setting: use only one of %s or %s", alias, canonical)
+	}
+	macos[canonical] = value
+	delete(macos, alias)
 	return nil
 }
 
@@ -481,13 +505,13 @@ type Template struct{ Name, Description, TOML string }
 
 func Templates() []Template {
 	return []Template{
-		{"Minimal", "Git and Homebrew basics", "version = 1\n[homebrew]\nformulae = [\"git\"]\n"},
-		{"Backend", "Backend workstation", "version = 1\n[homebrew]\nformulae = [\"git\", \"curl\", \"jq\"]\n"},
+		{"Minimal", "Git and Homebrew basics", "version = 1\n[homebrew.formulae]\npackages = [\"git\"]\n"},
+		{"Backend", "Backend workstation", "version = 1\n[homebrew.formulae]\npackages = [\"git\", \"curl\", \"jq\"]\n"},
 		{"Go", "Go workstation", "version = 1\n[mise.tools]\ngo = \"1.26\"\n"},
 		{"Rust", "Rust workstation", "version = 1\n[mise.tools]\nrust = \"stable\"\n"},
 		{"Frontend", "Frontend workstation", "version = 1\n[mise.tools]\nnode = \"stable\"\n"},
-		{"Platform", "Platform workstation", "version = 1\n[homebrew]\nformulae = [\"terraform\"]\n"},
-		{"AI", "AI workstation", "version = 1\n[homebrew]\nformulae = [\"ollama\"]\n"},
+		{"Platform", "Platform workstation", "version = 1\n[homebrew.formulae]\npackages = [\"terraform\"]\n"},
+		{"AI", "AI workstation", "version = 1\n[homebrew.formulae]\npackages = [\"ollama\"]\n"},
 		{"Custom", "Empty configuration", "version = 1\n"},
 	}
 }

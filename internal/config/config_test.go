@@ -77,6 +77,9 @@ packages = ["visual-studio-code"]
 
 [vscode.extensions]
 packages = ["golang.go"]
+
+[github]
+cli = true
 `
 	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
@@ -94,6 +97,46 @@ packages = ["golang.go"]
 	}
 	if got, want := strings.Join(cfg.VSCode.Extensions, ","), "golang.go"; got != want {
 		t.Fatalf("extensions = %q, want %q", got, want)
+	}
+	if cfg.GitHub.CLI == nil || !*cfg.GitHub.CLI {
+		t.Fatalf("github cli setting = %#v, want true", cfg.GitHub.CLI)
+	}
+}
+
+func TestLoadAcceptsShowHiddenFilesAlias(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devstrap.toml")
+	if err := os.WriteFile(path, []byte("version = 1\n[macos]\nshow_hidden_files = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MacOS.FinderShowAllFiles == nil || !*cfg.MacOS.FinderShowAllFiles {
+		t.Fatalf("finder hidden-files state = %#v, want true", cfg.MacOS.FinderShowAllFiles)
+	}
+}
+
+func TestLoadRejectsAmbiguousShowHiddenFilesAlias(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devstrap.toml")
+	if err := os.WriteFile(path, []byte("version = 1\n[macos]\nshow_hidden_files = true\nfinder_show_all_files = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "ambiguous macOS setting") {
+		t.Fatalf("expected alias ambiguity error, got %v", err)
+	}
+}
+
+func TestStarterTemplatesUseValidCanonicalConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	for _, template := range Templates() {
+		path := filepath.Join(dir, template.Name+".toml")
+		if err := os.WriteFile(path, []byte(template.TOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err != nil {
+			t.Fatalf("template %q is invalid: %v", template.Name, err)
+		}
 	}
 }
 

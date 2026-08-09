@@ -190,11 +190,11 @@ func planCommand(o *options, use string, check bool) *cobra.Command {
 	var checkRequested bool
 	var target string
 	command := &cobra.Command{Use: use, Short: "Detect workstation state and show the reconciliation plan", RunE: func(cmd *cobra.Command, args []string) error {
-		plan, _, err := build(cmd.Context(), o, target)
+		plan, byName, err := build(cmd.Context(), o, target)
 		if err != nil {
 			return err
 		}
-		if err := renderPlan(cmd.OutOrStdout(), plan, o); err != nil {
+		if err := renderReconciliationView(cmd.OutOrStdout(), plan, byName, o, use); err != nil {
 			return err
 		}
 		if (check || checkRequested) && plan.HasChanges() {
@@ -207,6 +207,24 @@ func planCommand(o *options, use string, check bool) *cobra.Command {
 	}
 	command.Flags().StringVar(&target, "target", "", "limit reconciliation to one provider")
 	return command
+}
+
+func renderReconciliationView(writer io.Writer, plan core.Plan, providers map[string]engine.Provider, o *options, view string) error {
+	if o.quiet && !o.json {
+		return nil
+	}
+	switch view {
+	case "diff":
+		return output.RenderDiff(writer, plan, o.json)
+	case "status":
+		names := make([]string, 0, len(providers))
+		for name := range providers {
+			names = append(names, name)
+		}
+		return output.RenderStatus(writer, plan, names, o.json)
+	default:
+		return output.RenderPlan(writer, plan, o.json, !o.noColor)
+	}
 }
 func providersCommand(o *options) *cobra.Command {
 	return &cobra.Command{Use: "providers", Short: "List built-in providers", RunE: func(cmd *cobra.Command, args []string) error {

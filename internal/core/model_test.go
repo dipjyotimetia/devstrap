@@ -23,3 +23,15 @@ func TestDiagnosticSupportsTypedStatusFields(t *testing.T) {
 		t.Fatalf("diagnostic = %#v", diagnostic)
 	}
 }
+
+func TestPlanSummaryCountsDiagnosticErrors(t *testing.T) {
+	plan := Plan{Diagnostics: []Diagnostic{
+		{Severity: "error", Message: "legacy error"},
+		{Status: DiagnosticFail, Title: "typed failure"},
+		{Status: DiagnosticWarning, Title: "warning"},
+	}}
+	plan.Sort()
+	if plan.Summary.Errors != 2 {
+		t.Fatalf("error summary = %d, want 2", plan.Summary.Errors)
+	}
+}

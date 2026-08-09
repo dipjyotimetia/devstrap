@@ -51,7 +51,7 @@ func TestTargetRestrictsPlanningAndApplyingToOneProvider(t *testing.T) {
 		return []engine.Provider{alpha, beta}, map[string]engine.Provider{"alpha": alpha, "beta": beta}
 	}})
 	root.SetArgs([]string{"--config", configPath, "status", "--target", "beta"})
-	if err := root.Execute(); err != nil || !strings.Contains(stdout.String(), "beta.resource.sample") {
+	if err := root.Execute(); err != nil || !strings.Contains(stdout.String(), "beta") || !strings.Contains(stdout.String(), "drift") {
 		t.Fatalf("target status output=%q err=%v", stdout.String(), err)
 	}
 

@@ -46,7 +46,7 @@ pull_rebase = true
 
 # Reserved configuration recognised by the schema. GitHub state is diagnostic-only in v0.1.
 [github]
-required = true
+cli = true
 
 [vscode]
 # `install` is exported when VS Code is detected; v0.1 does not install VS Code itself.
@@ -63,7 +63,9 @@ key_repeat = 2
 trackpad_tap_to_click = true
 ```
 
-All sections are optional. Only declared values are observed and reconciled, except that provider availability and GitHub CLI diagnostics may appear in a plan/doctor result.
+All sections are optional. Only declared values are observed and reconciled, except that provider availability and GitHub CLI diagnostics may appear in a plan/doctor result. The legacy `github.required` field remains accepted for existing files; both GitHub fields are diagnostic-only in v0.1.
+
+`macos.show_hidden_files` is accepted as the PRD-facing alias for `macos.finder_show_all_files`; do not set both in the same resolved configuration.
 
 `mise.tools` is a map of tool name to requested selector. Devstrap passes each selector to mise as a structured `tool@selector` argument; it does not evaluate it through a shell. Selectors such as `stable` are valid mise inputs.
 

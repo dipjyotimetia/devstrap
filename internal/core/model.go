@@ -124,6 +124,15 @@ func (p *Plan) Sort() {
 			p.Summary.Unavailable++
 		}
 	}
+	for _, diagnostic := range p.Diagnostics {
+		severity := diagnostic.Severity
+		if severity == "" {
+			severity = string(diagnostic.Status)
+		}
+		if severity == "error" || severity == string(DiagnosticFail) {
+			p.Summary.Errors++
+		}
+	}
 }
 
 func (p Plan) HasChanges() bool {

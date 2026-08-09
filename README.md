@@ -48,15 +48,15 @@ Devstrap plans before it applies and verifies each completed mutation. It does n
 | `validate` | Parse and validate configuration without contacting providers. |
 | `plan` | Detect declared resources and display the reconciliation plan. |
 | `apply` | Apply planned creates and updates after confirmation. |
-| `status` | Render the current reconciliation plan. |
-| `diff` | Render the complete plan and exit 4 when drift exists. |
+| `status` | Summarize provider health, managed resources, and drift. |
+| `diff` | Show complete desired-versus-actual resource values and exit 4 when drift exists. |
 | `doctor` | Render provider diagnostics; use `--provider <name>` to filter. |
 | `export` | Generate a safe configuration from supported detected state. |
 | `providers` | List built-in providers. |
 | `completion` | Generate Bash, Zsh, or Fish shell completion. |
 | `version` | Print the Devstrap version. |
 
-Global flags include `--config`, `--json`, `--no-color`, `--log-level`, `--log-format`, `--dry-run`, `--yes`, and `--parallelism`. `plan --check` exits 4 when it finds declared-state drift.
+Global flags include `--config`, `--profile`, `--json`, `--no-color`, `--quiet`, `--log-level`, `--log-format`, `--dry-run`, `--yes`, and `--parallelism`. In v0.1, `--profile` selects a starter template for `init`; state-command profile overrides intentionally await a defined merge precedence. `plan --check` exits 4 when it finds declared-state drift.
 
 ## Machine-readable output and exits
 

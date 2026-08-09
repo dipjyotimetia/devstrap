@@ -42,6 +42,10 @@ func TestCLIPlanDiffDoctorAndDryRunApplyUseInjectedProviderSet(t *testing.T) {
 	if ExitCode(err) != int(core.ExitChanges) {
 		t.Fatalf("diff err=%v code=%d", err, ExitCode(err))
 	}
+	output, _, err = run("status", "--json")
+	if err != nil || !strings.Contains(output, `"managed_resources": 1`) || !strings.Contains(output, `"status": "warning"`) {
+		t.Fatalf("status output=%q err=%v", output, err)
+	}
 	output, _, err = run("doctor", "--provider", "test")
 	if err != nil || !strings.Contains(output, "warning") {
 		t.Fatalf("doctor output=%q err=%v", output, err)
