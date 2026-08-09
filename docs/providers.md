@@ -4,11 +4,11 @@ Providers inspect only the fields they own. A missing provider executable produc
 
 | Provider | Config | Detection | Apply behavior |
 | --- | --- | --- | --- |
-| Homebrew | `homebrew.formulae`, `homebrew.casks` | `brew list --formula --full-name`, `brew list --cask --full-name` | `brew install <formula>` or `brew install --cask <cask>` |
+| Homebrew | `homebrew.formulae.packages`, `homebrew.casks.packages` | `brew list --formula --full-name`, `brew list --cask --full-name` | `brew install <formula>` or `brew install --cask <cask>` |
 | mise | `mise.tools` | `mise ls --installed --json`, `mise ls --global --json` | `mise install <tool>@<selector>`, then `mise use --global <tool>@<selector>` |
 | Git | `git.default_branch`, `git.autocrlf`, `git.pull_rebase` | `git config --global --get <key>` | `git config --global <key> <value>` |
 | GitHub CLI | diagnostic-only | `gh auth status` | none; Devstrap never invokes login |
-| VS Code | `vscode.extensions` | `code --list-extensions` | `code --install-extension <id>` |
+| VS Code | `vscode.extensions.packages` | `code --list-extensions` | `code --install-extension <id>` |
 | macOS | fields in `[macos]` | `defaults read` for each declared setting | `defaults write`, then restart Finder/Dock when needed |
 
 ## Homebrew

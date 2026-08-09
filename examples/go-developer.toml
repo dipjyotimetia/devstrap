@@ -1,7 +1,7 @@
 version = 1
 
-[homebrew]
-formulae = ["git", "golangci-lint", "jq"]
+[homebrew.formulae]
+packages = ["git", "golangci-lint", "jq"]
 
 [mise.tools]
 go = "1.26"
@@ -12,4 +12,6 @@ autocrlf = "input"
 pull_rebase = true
 
 [vscode]
-extensions = ["golang.Go"]
+
+[vscode.extensions]
+packages = ["golang.Go"]

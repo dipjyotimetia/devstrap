@@ -13,8 +13,10 @@ Unknown fields, unsupported versions, duplicate package/extension values, missin
 Without `--config`, Devstrap uses the first file it finds in this order:
 
 1. `./devstrap.toml`
-2. `$XDG_CONFIG_HOME/devstrap/config.toml` (or `~/.config/devstrap/config.toml` when `XDG_CONFIG_HOME` is unset)
-3. `~/Library/Application Support/devstrap/config.toml`
+2. `./.devstrap.toml`
+3. `~/.config/devstrap/devstrap.toml`
+4. `$XDG_CONFIG_HOME/devstrap/config.toml` (legacy fallback; when `XDG_CONFIG_HOME` is unset this is `~/.config/devstrap/config.toml`)
+5. `~/Library/Application Support/devstrap/config.toml` (legacy macOS fallback)
 
 `--config <path>` selects an existing file directly.
 
@@ -23,9 +25,15 @@ Without `--config`, Devstrap uses the first file it finds in this order:
 ```toml
 version = 1
 
-[homebrew]
-formulae = ["git", "jq"]
-casks = ["visual-studio-code"]
+[profile]
+name = "personal-mac"
+extends = ["base"]
+
+[homebrew.formulae]
+packages = ["git", "jq"]
+
+[homebrew.casks]
+packages = ["visual-studio-code"]
 
 [mise.tools]
 go = "1.26"
@@ -43,7 +51,9 @@ required = true
 [vscode]
 # `install` is exported when VS Code is detected; v0.1 does not install VS Code itself.
 install = true
-extensions = ["golang.Go"]
+
+[vscode.extensions]
+packages = ["golang.Go"]
 
 [macos]
 finder_show_all_files = true
@@ -59,11 +69,14 @@ All sections are optional. Only declared values are observed and reconciled, exc
 
 ## Profiles
 
-Root configuration can include profiles in merge order:
+The canonical root configuration identifies the selected profile and its parent profiles:
 
 ```toml
 version = 1
-profiles = ["base", "go"]
+
+[profile]
+name = "go-engineer"
+extends = ["base", "go"]
 
 [git]
 default_branch = "main"
@@ -76,7 +89,7 @@ Devstrap loads each profile from `.devstrap/profiles/<name>.toml` beside the roo
 - String lists become an ordered unique union.
 - The root configuration is applied after all declared profiles.
 
-For example, a root config at `~/work/project/devstrap.toml` resolves `base` from `~/work/project/.devstrap/profiles/base.toml`. Profile files contain normal configuration fields but do not need a `version` value; the final merged configuration must contain `version = 1`.
+For example, a root config at `~/work/project/devstrap.toml` resolves `base` from `~/work/project/.devstrap/profiles/base.toml`. Profile files contain normal configuration fields but do not need a `version` value; the final merged configuration must contain `version = 1`. The legacy root `profiles = ["..."]` form remains accepted for existing files, but new configurations should use `[profile].extends`.
 
 ## Validation and export
 
