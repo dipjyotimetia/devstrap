@@ -58,6 +58,11 @@ func (p *Zsh) Detect(ctx context.Context) ([]core.Resource, []core.Diagnostic, e
 		return []core.Resource{{ID: p.resourceID(), State: core.StateError}}, diagnostics, nil
 	}
 	diagnostics = append(diagnostics, p.integrationDiagnostics(ctx)...)
+	unmanagedDiagnostics, runtimeConflict := p.unmanagedDiagnostics(state)
+	diagnostics = append(diagnostics, unmanagedDiagnostics...)
+	if runtimeConflict {
+		return []core.Resource{{ID: p.resourceID(), State: core.StateError, Value: "runtime-conflict"}}, diagnostics, nil
+	}
 	value := ""
 	resourceState := core.StateAbsent
 	if state.hasBlock {
@@ -76,6 +81,9 @@ func (p *Zsh) Plan(_ context.Context, actual []core.Resource) ([]core.Change, []
 		return nil, nil, nil
 	}
 	if len(actual) != 1 || actual[0].State == core.StateError {
+		if len(actual) == 1 && actual[0].Value == "runtime-conflict" {
+			return nil, []core.Diagnostic{{Provider: p.Name(), Severity: "error", Message: "unmanaged runtime activation conflicts with declared mise Zsh integration", Remediation: "Retire the competing runtime activation from outside the Devstrap block, then rerun devstrap."}}, nil
+		}
 		return nil, []core.Diagnostic{{Provider: p.Name(), Severity: "error", Message: "Zsh configuration cannot be safely inspected", Remediation: "Repair the Zsh configuration manually before rerunning Devstrap."}}, nil
 	}
 	change := core.Change{Resource: p.resourceID(), Before: actual[0].Value, After: "managed", Sensitive: true}
@@ -142,6 +150,31 @@ func (p *Zsh) integrationDiagnostics(ctx context.Context) []core.Diagnostic {
 		}
 	}
 	return diagnostics
+}
+
+func (p *Zsh) unmanagedDiagnostics(state zshConfigState) ([]core.Diagnostic, bool) {
+	unmanaged := string(append(append([]byte(nil), state.prefix...), state.suffix...))
+	diagnostics := []core.Diagnostic{}
+	runtimeConflict := false
+	if contains(p.cfg.Integrations, "mise") {
+		for _, runtime := range []struct{ name, marker string }{
+			{name: "fnm", marker: "fnm env"},
+			{name: "asdf", marker: "asdf.sh"},
+			{name: "SDKMAN", marker: "sdkman-init.sh"},
+		} {
+			if strings.Contains(unmanaged, runtime.marker) {
+				diagnostics = append(diagnostics, core.Diagnostic{Provider: p.Name(), Severity: "warning", Message: fmt.Sprintf("unmanaged %s activation may conflict with declared mise integration", runtime.name), Remediation: fmt.Sprintf("Review and retire the %s activation outside the Devstrap block before enabling mise.", runtime.name)})
+				runtimeConflict = true
+			}
+		}
+	}
+	for _, marker := range []string{"--dangerously-skip-permissions", "git commit --amend", "git branch -D", "git reset --hard", "rm -rf", "docker container prune", "docker image prune", "docker volume prune"} {
+		if strings.Contains(unmanaged, marker) {
+			diagnostics = append(diagnostics, core.Diagnostic{Provider: p.Name(), Severity: "warning", Message: "unmanaged Zsh aliases include potentially destructive commands", Remediation: "Review those aliases manually; Devstrap leaves them unchanged."})
+			break
+		}
+	}
+	return diagnostics, runtimeConflict
 }
 
 type zshConfigState struct {

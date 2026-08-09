@@ -113,6 +113,26 @@ func TestZshReportsUnavailableDeclaredIntegration(t *testing.T) {
 	}
 }
 
+func TestZshDiagnosesUnmanagedRuntimeActivationAndRiskyAliases(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".zshrc")
+	contents := []byte("eval \"$(fnm env --shell zsh)\"\nalias gca='git commit --amend --no-edit'\n")
+	if err := os.WriteFile(path, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provider := testZshProvider(path, false)
+	actual, diagnostics, err := provider.Detect(context.Background())
+	if err != nil || len(actual) != 1 || actual[0].State != core.StateError || actual[0].Value != "runtime-conflict" || len(diagnostics) != 2 {
+		t.Fatalf("Detect() actual=%#v diagnostics=%#v err=%v", actual, diagnostics, err)
+	}
+	if !strings.Contains(diagnostics[0].Message, "fnm") || !strings.Contains(diagnostics[1].Message, "aliases") {
+		t.Fatalf("diagnostics = %#v", diagnostics)
+	}
+	changes, planDiagnostics, err := provider.Plan(context.Background(), actual)
+	if err != nil || len(changes) != 0 || len(planDiagnostics) != 1 || planDiagnostics[0].Severity != "error" || !strings.Contains(planDiagnostics[0].Remediation, "Retire") {
+		t.Fatalf("Plan() changes=%#v diagnostics=%#v err=%v", changes, planDiagnostics, err)
+	}
+}
+
 func testZshProvider(path string, dryRun bool) *Zsh {
 	return NewZshAt(testZshConfig(), execx.SystemFiles{DryRunMode: dryRun}, &execx.FakeRunner{}, path)
 }

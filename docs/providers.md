@@ -23,7 +23,7 @@ Devstrap verifies that the requested selector is both installed and selected glo
 
 ## Zsh
 
-Devstrap supports declared PATH entries and fixed activation blocks for mise, fzf, direnv, zoxide, and completion. It does not read, export, or manage aliases, shell functions, themes, plugins, or environment-variable values. Existing Zsh configuration requires explicit `--adopt-zsh-config`; the provider never removes unowned configuration.
+Devstrap supports declared PATH entries and fixed activation blocks for mise, fzf, direnv, zoxide, and completion. It reads `.zshrc` locally only to locate its markers and fixed conflict signatures, but never renders or exports unowned aliases, functions, themes, plugins, or environment-variable values. An unmanaged fnm, asdf, or SDKMAN activation blocks a declared mise integration until you retire it manually. Existing Zsh configuration requires explicit `--adopt-zsh-config`; the provider never removes unowned configuration.
 
 ## Git and GitHub CLI
 
