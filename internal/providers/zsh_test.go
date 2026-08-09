@@ -133,6 +133,22 @@ func TestZshDiagnosesUnmanagedRuntimeActivationAndRiskyAliases(t *testing.T) {
 	}
 }
 
+func TestZshKeepsSDKMANActivationAdvisory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".zshrc")
+	if err := os.WriteFile(path, []byte("source $HOME/.sdkman/bin/sdkman-init.sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provider := testZshProvider(path, false)
+	actual, diagnostics, err := provider.Detect(context.Background())
+	if err != nil || len(actual) != 1 || actual[0].State != core.StateAbsent || len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Message, "SDKMAN") {
+		t.Fatalf("Detect() actual=%#v diagnostics=%#v err=%v", actual, diagnostics, err)
+	}
+	changes, planDiagnostics, err := provider.Plan(context.Background(), actual)
+	if err != nil || len(changes) != 1 || changes[0].Action != core.ActionCreate || len(planDiagnostics) != 0 {
+		t.Fatalf("Plan() changes=%#v diagnostics=%#v err=%v", changes, planDiagnostics, err)
+	}
+}
+
 func testZshProvider(path string, dryRun bool) *Zsh {
 	return NewZshAt(testZshConfig(), execx.SystemFiles{DryRunMode: dryRun}, &execx.FakeRunner{}, path)
 }

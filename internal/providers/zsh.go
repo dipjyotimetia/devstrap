@@ -157,14 +157,21 @@ func (p *Zsh) unmanagedDiagnostics(state zshConfigState) ([]core.Diagnostic, boo
 	diagnostics := []core.Diagnostic{}
 	runtimeConflict := false
 	if contains(p.cfg.Integrations, "mise") {
-		for _, runtime := range []struct{ name, marker string }{
-			{name: "fnm", marker: "fnm env"},
-			{name: "asdf", marker: "asdf.sh"},
+		for _, runtime := range []struct {
+			name, marker string
+			blocks       bool
+		}{
+			{name: "fnm", marker: "fnm env", blocks: true},
+			{name: "asdf", marker: "asdf.sh", blocks: true},
 			{name: "SDKMAN", marker: "sdkman-init.sh"},
 		} {
 			if strings.Contains(unmanaged, runtime.marker) {
-				diagnostics = append(diagnostics, core.Diagnostic{Provider: p.Name(), Severity: "warning", Message: fmt.Sprintf("unmanaged %s activation may conflict with declared mise integration", runtime.name), Remediation: fmt.Sprintf("Review and retire the %s activation outside the Devstrap block before enabling mise.", runtime.name)})
-				runtimeConflict = true
+				remediation := fmt.Sprintf("Review the %s activation outside the Devstrap block before enabling mise.", runtime.name)
+				if runtime.blocks {
+					remediation = fmt.Sprintf("Retire the %s activation outside the Devstrap block before enabling mise.", runtime.name)
+				}
+				diagnostics = append(diagnostics, core.Diagnostic{Provider: p.Name(), Severity: "warning", Message: fmt.Sprintf("unmanaged %s activation may conflict with declared mise integration", runtime.name), Remediation: remediation})
+				runtimeConflict = runtimeConflict || runtime.blocks
 			}
 		}
 	}
