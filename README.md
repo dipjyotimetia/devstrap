@@ -1,10 +1,12 @@
 # Devstrap
 
-Devstrap is a declarative, macOS-only workstation setup tool. It detects the current machine, shows a deterministic reconciliation plan, and only mutates state when you explicitly run `apply`.
+Devstrap is infrastructure-as-code for a macOS developer workstation. Describe the tools and supported preferences you want in TOML; Devstrap detects the current state, presents a deterministic plan, and applies only the declared changes after confirmation.
 
-## Install
+Devstrap is an early v0.1 project. It supports macOS on Apple Silicon and Intel Macs only.
 
-Download the matching macOS archive from the releases page, put `devstrap` on your `PATH`, then run:
+## Quick start
+
+Install a macOS release binary, place `devstrap` on your `PATH`, then create and review a configuration:
 
 ```sh
 devstrap init
@@ -13,62 +15,62 @@ devstrap plan
 devstrap apply
 ```
 
-`apply` prompts before changes. In scripts, use `devstrap apply --yes`; use `--dry-run` to simulate every mutation while still performing read-only detection.
-
-## Configuration
-
-Devstrap first looks for `devstrap.toml` in the current directory, then `$XDG_CONFIG_HOME/devstrap/config.toml`, then `~/Library/Application Support/devstrap/config.toml`. Use `--config` to select a specific file.
-
-```toml
-version = 1
-
-[homebrew]
-formulae = ["git", "jq"]
-casks = ["visual-studio-code"]
-
-[mise.tools]
-go = "1.26"
-node = "stable"
-
-[git]
-default_branch = "main"
-pull_rebase = true
-
-[vscode]
-extensions = ["golang.Go"]
-
-[macos]
-finder_show_all_files = true
-dock_autohide = true
-```
-
-Profiles live beside the root config in `.devstrap/profiles/<name>.toml`. Root `profiles` are merged in order: scalar child values override parents, maps merge deeply, and lists are an ordered unique union.
-
-## Providers and boundaries
-
-v0.1 manages only declared Homebrew formulae/casks, mise global tool versions, three Git settings, VS Code extensions, and five explicit macOS settings. It detects GitHub CLI authentication for `doctor`, but never starts a login. It never installs Homebrew remotely, removes unmanaged packages, reads credentials, manages SSH keys/tokens, or runs arbitrary shell commands.
-
-`devstrap export` writes a sorted, safe `devstrap.generated.toml` and refuses to overwrite existing or active configuration. It exports only supported, non-secret configuration.
-
-## Logging
-
-Devstrap uses Go's standard `log/slog` package. Structured logs are written to stderr, so stdout remains safe for plans and JSON consumers. Logging defaults to JSON at `warn` level; enable operational detail with:
+`apply` asks for confirmation. For automation, pass `--yes`. To fully detect, validate, and render a plan without executing a mutation, use:
 
 ```sh
-devstrap --log-level=info plan
-devstrap --log-level=debug --log-format=text apply --yes
+devstrap apply --dry-run
 ```
 
-Each invocation has a generated `run_id`. Events cover plan/execution summaries and subprocess lifecycle, with stable names such as `plan_finished`, `execution_finished`, and `command_failed`. Command arguments marked sensitive are logged as `[REDACTED]`; Devstrap never logs configuration values, command output, credentials, tokens, or passwords.
+Start from one of the examples in [examples](examples): [minimal](examples/minimal.toml), [Go developer](examples/go-developer.toml), [platform engineer](examples/platform-engineer.toml), [frontend developer](examples/frontend-developer.toml), or [AI engineer](examples/ai-engineer.toml).
+
+## What v0.1 manages
+
+- Homebrew formulae and casks that are explicitly declared
+- mise global tool selections
+- Git global `init.defaultBranch`, `core.autocrlf`, and `pull.rebase`
+- VS Code extensions
+- Five typed macOS preferences: Finder hidden files, Dock autohide, screenshot location, key repeat, and trackpad tap-to-click
+- GitHub CLI availability/authentication diagnostics
+
+See [configuration](docs/configuration.md), [provider reference](docs/providers.md), and [architecture](docs/architecture.md) for the precise contract.
+
+## Safety boundaries
+
+Devstrap plans before it applies and verifies each completed mutation. It does not install Homebrew with a remote script, remove unmanaged packages, run configuration-controlled shell commands, handle credentials or SSH keys, start GitHub authentication, collect telemetry, or load plugins.
+
+`devstrap export` writes only supported non-sensitive state to `devstrap.generated.toml`; it never overwrites an existing file or the active configuration.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `init` | Create a starter configuration from a built-in template. |
+| `validate` | Parse and validate configuration without contacting providers. |
+| `plan` | Detect declared resources and display the reconciliation plan. |
+| `apply` | Apply planned creates and updates after confirmation. |
+| `status` | Render the current reconciliation plan. |
+| `diff` | Render the complete plan and exit 4 when drift exists. |
+| `doctor` | Render provider diagnostics; use `--provider <name>` to filter. |
+| `export` | Generate a safe configuration from supported detected state. |
+| `providers` | List built-in providers. |
+| `completion` | Generate Bash, Zsh, or Fish shell completion. |
+| `version` | Print the Devstrap version. |
+
+Global flags include `--config`, `--json`, `--no-color`, `--log-level`, `--log-format`, `--dry-run`, `--yes`, and `--parallelism`. `plan --check` exits 4 when it finds declared-state drift.
+
+## Machine-readable output and exits
+
+`plan`, `status`, `diff`, and `doctor` accept `--json`. JSON output includes a versioned schema field and deterministic resource ordering.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Successful command with no requested drift check failure. |
+| 2 | Invalid configuration, arguments, or non-interactive confirmation requirement. |
+| 3 | Apply failed. |
+| 4 | Declared state differs when using `plan --check` or `diff`. |
+| 5 | Apply was cancelled. |
+| 6 | Unsupported platform. |
 
 ## Development
 
-```sh
-go test ./...
-go test -race ./...
-go vet ./...
-golangci-lint run
-govulncheck ./...
-```
-
-The project targets `darwin/arm64` and `darwin/amd64`. Other platforms exit with code 6.
+See [development](docs/development.md) and [contributing](CONTRIBUTING.md). The full product scope and roadmap are in [docs/PRD.md](docs/PRD.md); the security model is in [docs/security.md](docs/security.md) and [SECURITY.md](SECURITY.md).

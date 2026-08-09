@@ -1,0 +1,7 @@
+version = 1
+
+[homebrew]
+formulae = ["git", "jq"]
+
+[git]
+default_branch = "main"

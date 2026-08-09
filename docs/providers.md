@@ -1,0 +1,40 @@
+# Provider reference
+
+Providers inspect only the fields they own. A missing provider executable produces a diagnostic; Devstrap does not bootstrap it remotely.
+
+| Provider | Config | Detection | Apply behavior |
+| --- | --- | --- | --- |
+| Homebrew | `homebrew.formulae`, `homebrew.casks` | `brew list --formula --full-name`, `brew list --cask --full-name` | `brew install <formula>` or `brew install --cask <cask>` |
+| mise | `mise.tools` | `mise ls --installed --json`, `mise ls --global --json` | `mise install <tool>@<selector>`, then `mise use --global <tool>@<selector>` |
+| Git | `git.default_branch`, `git.autocrlf`, `git.pull_rebase` | `git config --global --get <key>` | `git config --global <key> <value>` |
+| GitHub CLI | diagnostic-only | `gh auth status` | none; Devstrap never invokes login |
+| VS Code | `vscode.extensions` | `code --list-extensions` | `code --install-extension <id>` |
+| macOS | fields in `[macos]` | `defaults read` for each declared setting | `defaults write`, then restart Finder/Dock when needed |
+
+## Homebrew
+
+Only explicitly listed formulae and casks are managed. Devstrap does not uninstall packages that are missing from configuration, does not manage taps, and does not run Homebrew's remote installer. If `brew` is unavailable, install it through your own approved process and rerun Devstrap.
+
+## mise
+
+Devstrap verifies that the requested selector is both installed and selected globally. It does not manage shell activation, projects, plugins, or arbitrary mise configuration.
+
+## Git and GitHub CLI
+
+Git settings are restricted to `init.defaultBranch`, `core.autocrlf`, and `pull.rebase`; credentials are outside Devstrap’s scope. GitHub CLI is diagnostic-only in v0.1. Its configuration table is accepted for forward compatibility, but `required` does not change v0.1 reconciliation behavior.
+
+## VS Code
+
+Devstrap manages extension IDs only. `vscode.install` is a detected/exported field; it does not make Devstrap install VS Code or alter `settings.json`.
+
+## macOS
+
+The supported typed settings are:
+
+- `finder_show_all_files`
+- `dock_autohide`
+- `screenshot_location`
+- `key_repeat`
+- `trackpad_tap_to_click`
+
+No arbitrary `defaults` command can be supplied through configuration.
