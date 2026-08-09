@@ -23,10 +23,10 @@ v0.1 includes:
 - bounded execution with post-mutation verification
 - diagnostic aggregation through `doctor`
 - conservative export of supported, non-sensitive detected state
-- Homebrew, mise, Git, GitHub CLI diagnostics, SSH managed-block, VS Code, and typed macOS-preference providers
+- Homebrew, mise, Git, GitHub CLI diagnostics, SSH and Zsh managed-block, VS Code, and typed macOS-preference providers
 - the CLI commands documented in the [README](../README.md#commands)
 
-The provider contract is intentionally narrow. Homebrew reconciles only declared formulae/casks; mise reconciles declared global tool selections; Git handles a typed safe global-settings allowlist; SSH manages only its explicitly adopted marker block; GitHub CLI contributes diagnostics; VS Code installs declared extensions; and macOS has five explicit settings. Refer to [providers](providers.md) for the exact field and command mapping.
+The provider contract is intentionally narrow. Homebrew reconciles only declared formulae/casks; mise reconciles declared global tool selections; Git handles a typed safe global-settings allowlist; SSH and Zsh manage only their explicitly adopted marker blocks; GitHub CLI contributes diagnostics; VS Code installs declared extensions; and macOS has five explicit settings. Refer to [providers](providers.md) for the exact field and command mapping.
 
 ## Non-goals and safety boundaries
 

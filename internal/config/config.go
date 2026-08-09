@@ -654,7 +654,7 @@ func validateZsh(zsh Zsh) error {
 		return errors.New("duplicate resource in shell.zsh.integrations")
 	}
 	for _, entry := range zsh.Path {
-		if strings.TrimSpace(entry) == "" || containsControl(entry) || strings.ContainsAny(entry, " \t;|&<>()`'\\\"") || !(strings.HasPrefix(entry, "/") || strings.HasPrefix(entry, "$HOME/")) {
+		if strings.TrimSpace(entry) == "" || containsControl(entry) || strings.ContainsAny(entry, " \t;|&<>()`'\\\"") || (!strings.HasPrefix(entry, "/") && !strings.HasPrefix(entry, "$HOME/")) {
 			return fmt.Errorf("shell.zsh.path entry %q must be an absolute path or start with $HOME/ without shell syntax", entry)
 		}
 	}

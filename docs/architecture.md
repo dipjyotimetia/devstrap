@@ -22,7 +22,7 @@ Cobra CLI
 | `internal/core` | Provider-neutral resource, change, plan, diagnostic, and exit-code models. |
 | `internal/engine` | Provider registry, plan aggregation, deterministic execution, dependency handling. |
 | `internal/execx` | Structured subprocess and typed filesystem mutation boundaries, context cancellation, redaction, and dry-run enforcement. |
-| `internal/providers` | Fixed v0.1 integrations; providers never invoke `os/exec` directly. |
+| `internal/providers` | Fixed v0.1 integrations, including marker-scoped SSH and Zsh configuration; providers never invoke `os/exec` directly. |
 | `internal/output` | Stable terminal and JSON rendering. |
 
 ## Safety and execution

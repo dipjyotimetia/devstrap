@@ -30,7 +30,7 @@ name = "personal-mac"
 extends = ["base"]
 
 [homebrew.formulae]
-packages = ["git", "jq"]
+packages = ["git", "jq", "mise"]
 
 [homebrew.casks]
 packages = ["visual-studio-code"]
@@ -38,6 +38,11 @@ packages = ["visual-studio-code"]
 [mise.tools]
 go = "1.26"
 node = "stable"
+
+# Declare mise in Homebrew when Devstrap should install it before selecting tools.
+[shell.zsh]
+path = ["$HOME/.local/bin", "/opt/homebrew/opt/libpq/bin"]
+integrations = ["mise", "fzf", "direnv", "zoxide", "completion"]
 
 [git]
 default_branch = "main"
@@ -87,6 +92,12 @@ When `ssh.hosts` is declared, Devstrap reconciles only a generated block between
 For an existing SSH config, the first mutation requires `devstrap apply --adopt-ssh-config`. A desired `host = "*"` additionally requires `--allow-ssh-wildcard` during that first apply. Other wildcard, negated, and multi-host selectors are rejected. Devstrap writes its result atomically with mode `0600` and refuses symlinks or malformed marker blocks.
 
 `mise.tools` is a map of tool name to requested selector. Devstrap passes each selector to mise as a structured `tool@selector` argument; it does not evaluate it through a shell. Selectors such as `stable` are valid mise inputs.
+
+## Zsh managed block
+
+`shell.zsh` declares the small, typed set of Zsh behavior Devstrap may write to `~/.zshrc`. `path` accepts absolute paths or `$HOME/`-relative paths only. `integrations` accepts only `mise`, `fzf`, `direnv`, `zoxide`, and `completion`; Devstrap renders fixed activation code for those integrations and never accepts arbitrary shell snippets.
+
+Devstrap writes only the block between its Zsh markers. An existing `.zshrc` requires `devstrap apply --adopt-zsh-config` on its first mutation. It preserves all content outside that block, refuses symlinks and malformed markers, writes atomically with mode `0600`, and never renders or exports unowned shell configuration or environment-variable values. Missing declared integration executables produce doctor/plan warnings; declare tools such as `mise` in `homebrew.formulae` if Devstrap should install them.
 
 ## Profiles
 
