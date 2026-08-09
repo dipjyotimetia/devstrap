@@ -29,16 +29,17 @@ type StatusReport struct {
 
 func RenderPlan(writer io.Writer, plan core.Plan, jsonOutput, color bool) error {
 	plan.Sort()
+	rendered := plan.Redacted()
 	if jsonOutput {
 		encoder := json.NewEncoder(writer)
 		encoder.SetIndent("", "  ")
-		return encoder.Encode(plan)
+		return encoder.Encode(rendered)
 	}
 	if len(plan.Changes) == 0 && len(plan.Diagnostics) == 0 {
 		_, err := fmt.Fprintln(writer, "No changes required.")
 		return err
 	}
-	for _, change := range plan.Changes {
+	for _, change := range rendered.Changes {
 		if _, err := fmt.Fprintf(writer, "%s %s", strings.ToUpper(string(change.Action)), change.Resource.String()); err != nil {
 			return err
 		}
@@ -72,10 +73,11 @@ func RenderPlan(writer io.Writer, plan core.Plan, jsonOutput, color bool) error 
 // resources that are already reconciled. JSON preserves the stable Plan schema.
 func RenderDiff(writer io.Writer, plan core.Plan, jsonOutput bool) error {
 	plan.Sort()
+	rendered := plan.Redacted()
 	if jsonOutput {
 		encoder := json.NewEncoder(writer)
 		encoder.SetIndent("", "  ")
-		return encoder.Encode(plan)
+		return encoder.Encode(rendered)
 	}
 	if len(plan.Changes) == 0 {
 		_, err := fmt.Fprintln(writer, "No managed resources.")
@@ -85,7 +87,7 @@ func RenderDiff(writer io.Writer, plan core.Plan, jsonOutput bool) error {
 	if _, err := fmt.Fprintln(table, "RESOURCE\tDESIRED\tACTUAL"); err != nil {
 		return err
 	}
-	for _, change := range plan.Changes {
+	for _, change := range rendered.Changes {
 		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\n", change.Resource.String(), printableValue(change.After), printableValue(change.Before)); err != nil {
 			return err
 		}

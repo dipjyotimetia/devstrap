@@ -23,6 +23,7 @@ type Config struct {
 	Mise     Mise     `toml:"mise"`
 	Git      Git      `toml:"git"`
 	GitHub   GitHub   `toml:"github"`
+	SSH      SSH      `toml:"ssh"`
 	VSCode   VSCode   `toml:"vscode"`
 	MacOS    MacOS    `toml:"macos"`
 }
@@ -41,10 +42,31 @@ type Git struct {
 	DefaultBranch *string `toml:"default_branch"`
 	AutoCRLF      *string `toml:"autocrlf"`
 	PullRebase    *bool   `toml:"pull_rebase"`
+	UserName      *string `toml:"user_name"`
+	UserEmail     *string `toml:"user_email"`
+	FetchPrune    *bool   `toml:"fetch_prune"`
+	ExcludesFile  *string `toml:"excludes_file"`
 }
 type GitHub struct {
 	CLI      *bool `toml:"cli"`
 	Required *bool `toml:"required"`
+}
+
+// SSH declares the small, typed subset of OpenSSH client configuration that
+// Devstrap may place inside its own managed block.
+type SSH struct {
+	Hosts []SSHHost `toml:"hosts"`
+}
+
+type SSHHost struct {
+	Host           string  `toml:"host"`
+	Hostname       *string `toml:"hostname"`
+	User           *string `toml:"user"`
+	Port           *int    `toml:"port"`
+	IdentityFile   *string `toml:"identity_file"`
+	IdentitiesOnly *bool   `toml:"identities_only"`
+	AddKeysToAgent *bool   `toml:"add_keys_to_agent"`
+	UseKeychain    *bool   `toml:"use_keychain"`
 }
 type VSCode struct {
 	Install    *bool    `toml:"install"`
@@ -205,6 +227,16 @@ func cloneMap(src map[string]any) map[string]any {
 func merge(dst, src map[string]any) error {
 	for k, value := range src {
 		existing, exists := dst[k]
+		if k == "hosts" {
+			if hosts, ok := sshHostTables(value); ok {
+				merged, err := mergeSSHHosts(existing, hosts)
+				if err != nil {
+					return err
+				}
+				dst[k] = merged
+				continue
+			}
+		}
 		if sourceMap, ok := value.(map[string]any); ok {
 			target, ok := existing.(map[string]any)
 			if !ok {
@@ -232,6 +264,78 @@ func merge(dst, src map[string]any) error {
 	return nil
 }
 
+func sshHostTables(value any) ([]map[string]any, bool) {
+	if value == nil {
+		return nil, true
+	}
+	switch hosts := value.(type) {
+	case []map[string]any:
+		return hosts, true
+	case []any:
+		result := make([]map[string]any, 0, len(hosts))
+		for _, host := range hosts {
+			table, ok := host.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			result = append(result, table)
+		}
+		return result, true
+	default:
+		return nil, false
+	}
+}
+
+func validateSSHHostTables(value any) error {
+	if value == nil {
+		return nil
+	}
+	if _, ok := sshHostTables(value); !ok {
+		return fmt.Errorf("configuration field ssh.hosts must be an array of tables")
+	}
+	return nil
+}
+
+func mergeSSHHosts(existing any, child []map[string]any) ([]map[string]any, error) {
+	parents, ok := sshHostTables(existing)
+	if !ok {
+		return nil, fmt.Errorf("configuration field ssh.hosts must be an array of tables")
+	}
+	result := make([]map[string]any, 0, len(parents)+len(child))
+	positions := make(map[string]int, len(parents)+len(child))
+	for _, host := range parents {
+		name, _ := host["host"].(string)
+		if name == "" {
+			return nil, fmt.Errorf("ssh host must define host")
+		}
+		if _, exists := positions[name]; exists {
+			return nil, fmt.Errorf("duplicate ssh host %q", name)
+		}
+		positions[name] = len(result)
+		result = append(result, cloneMap(host))
+	}
+	childSeen := make(map[string]bool, len(child))
+	for _, host := range child {
+		name, _ := host["host"].(string)
+		if name == "" {
+			return nil, fmt.Errorf("ssh host must define host")
+		}
+		if childSeen[name] {
+			return nil, fmt.Errorf("duplicate ssh host %q", name)
+		}
+		childSeen[name] = true
+		if index, exists := positions[name]; exists {
+			if err := merge(result[index], host); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		positions[name] = len(result)
+		result = append(result, cloneMap(host))
+	}
+	return result, nil
+}
+
 func packageRepresentationConflict(key string, existing, value any) bool {
 	if key != "formulae" && key != "casks" && key != "extensions" {
 		return false
@@ -244,7 +348,7 @@ func packageRepresentationConflict(key string, existing, value any) bool {
 }
 
 func validateRaw(raw map[string]any) error {
-	if err := rejectUnknown(raw, "", "version", "profiles", "profile", "homebrew", "mise", "git", "github", "vscode", "macos"); err != nil {
+	if err := rejectUnknown(raw, "", "version", "profiles", "profile", "homebrew", "mise", "git", "github", "ssh", "vscode", "macos"); err != nil {
 		return err
 	}
 	if _, err := stringList(raw["profiles"], "profiles"); err != nil {
@@ -283,7 +387,7 @@ func validateRaw(raw map[string]any) error {
 	if git, err := optionalTable(raw, "git"); err != nil {
 		return err
 	} else if git != nil {
-		if err := rejectUnknown(git, "git", "default_branch", "autocrlf", "pull_rebase"); err != nil {
+		if err := rejectUnknown(git, "git", "default_branch", "autocrlf", "pull_rebase", "user_name", "user_email", "fetch_prune", "excludes_file"); err != nil {
 			return err
 		}
 	}
@@ -291,6 +395,22 @@ func validateRaw(raw map[string]any) error {
 		return err
 	} else if github != nil {
 		if err := rejectUnknown(github, "github", "cli", "required"); err != nil {
+			return err
+		}
+	}
+	if ssh, err := optionalTable(raw, "ssh"); err != nil {
+		return err
+	} else if ssh != nil {
+		if err := rejectUnknown(ssh, "ssh", "hosts"); err != nil {
+			return err
+		}
+		hosts, _ := sshHostTables(ssh["hosts"])
+		for index, host := range hosts {
+			if err := rejectUnknown(host, fmt.Sprintf("ssh.hosts[%d]", index), "host", "hostname", "user", "port", "identity_file", "identities_only", "add_keys_to_agent", "use_keychain"); err != nil {
+				return err
+			}
+		}
+		if err := validateSSHHostTables(ssh["hosts"]); err != nil {
 			return err
 		}
 	}
@@ -478,7 +598,51 @@ func validate(cfg *Config) error {
 	if hasDuplicate(mapKeys(cfg.Mise.Tools)) {
 		return errors.New("duplicate mise tool")
 	}
+	if err := validateGit(cfg.Git); err != nil {
+		return err
+	}
+	if err := validateSSH(cfg.SSH); err != nil {
+		return err
+	}
 	return nil
+}
+
+func validateGit(git Git) error {
+	for label, value := range map[string]*string{"git.user_name": git.UserName, "git.user_email": git.UserEmail, "git.excludes_file": git.ExcludesFile} {
+		if value != nil && (strings.TrimSpace(*value) == "" || containsControl(*value)) {
+			return fmt.Errorf("configuration field %s must be a non-empty single-line value", label)
+		}
+	}
+	return nil
+}
+
+func validateSSH(ssh SSH) error {
+	seen := map[string]bool{}
+	for _, host := range ssh.Hosts {
+		if host.Host == "" || containsControl(host.Host) || strings.ContainsAny(host.Host, " \t") {
+			return fmt.Errorf("ssh host must be a non-empty single selector")
+		}
+		if host.Host != "*" && strings.ContainsAny(host.Host, "?!*") {
+			return fmt.Errorf("ssh host %q is unsupported: only literal hosts and * are allowed", host.Host)
+		}
+		if seen[host.Host] {
+			return fmt.Errorf("duplicate ssh host %q", host.Host)
+		}
+		seen[host.Host] = true
+		if host.Port != nil && (*host.Port < 1 || *host.Port > 65535) {
+			return fmt.Errorf("ssh host %q port must be between 1 and 65535", host.Host)
+		}
+		for _, value := range []*string{host.Hostname, host.User, host.IdentityFile} {
+			if value != nil && (strings.TrimSpace(*value) == "" || containsControl(*value) || strings.ContainsAny(*value, " \t")) {
+				return fmt.Errorf("ssh host %q contains an invalid value", host.Host)
+			}
+		}
+	}
+	return nil
+}
+
+func containsControl(value string) bool {
+	return strings.ContainsAny(value, "\x00\r\n")
 }
 func hasDuplicate(values []string) bool {
 	seen := map[string]bool{}

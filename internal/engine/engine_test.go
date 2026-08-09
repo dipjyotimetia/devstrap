@@ -40,6 +40,9 @@ func TestDAGSkipsDependantsButContinuesIndependentNodes(t *testing.T) {
 	if len(result.Failed) != 1 || result.Failed[0] != "a" {
 		t.Fatalf("failed=%v", result.Failed)
 	}
+	if result.Errors["a"] == nil || result.Errors["a"].Error() != "expected" {
+		t.Fatalf("failure causes = %#v", result.Errors)
+	}
 	if !reflect.DeepEqual(result.Skipped, []string{"b", "d"}) {
 		t.Fatalf("skipped=%v", result.Skipped)
 	}

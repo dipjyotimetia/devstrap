@@ -221,6 +221,18 @@ func (p *Git) desired() map[string]string {
 	if p.cfg.Git.PullRebase != nil {
 		values["pull.rebase"] = strconv.FormatBool(*p.cfg.Git.PullRebase)
 	}
+	if p.cfg.Git.UserName != nil {
+		values["user.name"] = *p.cfg.Git.UserName
+	}
+	if p.cfg.Git.UserEmail != nil {
+		values["user.email"] = *p.cfg.Git.UserEmail
+	}
+	if p.cfg.Git.FetchPrune != nil {
+		values["fetch.prune"] = strconv.FormatBool(*p.cfg.Git.FetchPrune)
+	}
+	if p.cfg.Git.ExcludesFile != nil {
+		values["core.excludesFile"] = *p.cfg.Git.ExcludesFile
+	}
 	return values
 }
 func (p *Git) Detect(ctx context.Context) ([]core.Resource, []core.Diagnostic, error) {
@@ -247,7 +259,11 @@ func (p *Git) Plan(_ context.Context, actual []core.Resource) ([]core.Change, []
 	for name, value := range p.desired() {
 		desired[core.ResourceID{Provider: p.Name(), Type: "setting", Name: name}] = value
 	}
-	return changesForDesired(actual, desired), nil, nil
+	changes := changesForDesired(actual, desired)
+	for index := range changes {
+		changes[index].Sensitive = gitSettingIsSensitive(changes[index].Resource.Name)
+	}
+	return changes, nil, nil
 }
 func (p *Git) Apply(ctx context.Context, change core.Change) error {
 	_, err := p.runner.Run(ctx, execx.Command{Program: "git", Args: []string{"config", "--global", change.Resource.Name, p.desired()[change.Resource.Name]}, SensitiveArgs: sensitiveArgs(2, 3), Mutation: true})
@@ -259,6 +275,15 @@ func (p *Git) Verify(ctx context.Context, change core.Change) error {
 		return err
 	}
 	return verifyValue(actual, change.Resource, change.After)
+}
+
+func gitSettingIsSensitive(key string) bool {
+	switch key {
+	case "user.name", "user.email", "core.excludesFile":
+		return true
+	default:
+		return false
+	}
 }
 
 type GitHub struct{ base }

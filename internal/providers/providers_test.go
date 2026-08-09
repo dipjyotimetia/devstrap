@@ -300,6 +300,47 @@ func TestGitVerifyRejectsMismatchedPresentSetting(t *testing.T) {
 	}
 }
 
+func TestGitPlansExpandedSettingsAndMarksPrivateValuesSensitive(t *testing.T) {
+	name, email, excludes := "Example Developer", "example@example.test", "~/.config/git/ignore"
+	prune := true
+	runner := &execx.FakeRunner{RunFunc: func(_ context.Context, command execx.Command) (execx.Result, error) {
+		switch strings.Join(command.Args, " ") {
+		case "--version":
+			return execx.Result{Stdout: "git version 2.50.0\n"}, nil
+		case "config --global --get user.name":
+			return execx.Result{Stdout: name + "\n"}, nil
+		case "config --global --get user.email":
+			return execx.Result{Stdout: "old@example.test\n"}, nil
+		case "config --global --get core.excludesFile":
+			return execx.Result{ExitCode: 1}, errors.New("unset")
+		case "config --global --get fetch.prune":
+			return execx.Result{Stdout: "true\n"}, nil
+		default:
+			t.Fatalf("unexpected command: %s", command.String())
+			return execx.Result{}, nil
+		}
+	}}
+	provider := NewGit(config.Config{Git: config.Git{UserName: &name, UserEmail: &email, ExcludesFile: &excludes, FetchPrune: &prune}}, runner)
+	actual, _, err := provider.Detect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, _, err := provider.Plan(context.Background(), actual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]core.Change{}
+	for _, change := range changes {
+		byName[change.Resource.Name] = change
+	}
+	if !byName["user.name"].Sensitive || !byName["user.email"].Sensitive || !byName["core.excludesFile"].Sensitive {
+		t.Fatalf("private changes were not marked sensitive: %#v", changes)
+	}
+	if byName["fetch.prune"].Sensitive || byName["fetch.prune"].Action != core.ActionNoop {
+		t.Fatalf("fetch.prune change = %#v", byName["fetch.prune"])
+	}
+}
+
 func TestMacOSVerifyRejectsMismatchedPresentSetting(t *testing.T) {
 	value := true
 	runner := &execx.FakeRunner{RunFunc: func(_ context.Context, command execx.Command) (execx.Result, error) {

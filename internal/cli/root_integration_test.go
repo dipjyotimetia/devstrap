@@ -56,6 +56,48 @@ func TestCLIPlanDiffDoctorAndDryRunApplyUseInjectedProviderSet(t *testing.T) {
 	}
 }
 
+func TestApplySSHAdoptionFlagsGateWildcardWrites(t *testing.T) {
+	setTestDarwin(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	configPath := filepath.Join(t.TempDir(), "devstrap.toml")
+	if err := os.WriteFile(configPath, []byte(`version = 1
+[[ssh.hosts]]
+host = "*"
+identity_file = "~/.ssh/id_ed25519"
+add_keys_to_agent = true
+use_keychain = true
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sshPath := filepath.Join(home, ".ssh", "config")
+	if err := os.MkdirAll(filepath.Dir(sshPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	original := []byte("Host *\n  UseKeychain true\n")
+	if err := os.WriteFile(sshPath, original, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) error {
+		root := NewRoot(bytes.NewReader(nil), &bytes.Buffer{}, &bytes.Buffer{})
+		root.SetArgs(append([]string{"--config", configPath, "apply", "--target", "ssh", "--yes"}, args...))
+		return root.Execute()
+	}
+	if err := run(); ExitCode(err) != int(core.ExitApplyFailed) || !strings.Contains(err.Error(), "--adopt-ssh-config") {
+		t.Fatalf("unadopted apply error = %v", err)
+	}
+	if err := run("--adopt-ssh-config"); ExitCode(err) != int(core.ExitApplyFailed) || !strings.Contains(err.Error(), "--allow-ssh-wildcard") {
+		t.Fatalf("wildcard apply error = %v", err)
+	}
+	if err := run("--adopt-ssh-config", "--allow-ssh-wildcard"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(sshPath)
+	if err != nil || !strings.Contains(string(data), "devstrap managed ssh config") {
+		t.Fatalf("managed config = %q, err=%v", data, err)
+	}
+}
+
 type cliTestProvider struct{ applied bool }
 
 func (*cliTestProvider) Name() string { return "test" }

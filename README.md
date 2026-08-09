@@ -28,6 +28,8 @@ Start from one of the examples in [examples](examples): [minimal](examples/minim
 - Homebrew formulae and casks that are explicitly declared
 - mise global tool selections
 - Git global `init.defaultBranch`, `core.autocrlf`, and `pull.rebase`
+- Safe typed Git identity and hygiene settings (`user.name`, `user.email`, `fetch.prune`, `core.excludesFile`)
+- An opt-in, marker-scoped SSH client configuration block
 - VS Code extensions
 - Five typed macOS preferences: Finder hidden files, Dock autohide, screenshot location, key repeat, and trackpad tap-to-click
 - GitHub CLI availability/authentication diagnostics
@@ -36,7 +38,7 @@ See [configuration](docs/configuration.md), [provider reference](docs/providers.
 
 ## Safety boundaries
 
-Devstrap plans before it applies and verifies each completed mutation. It does not install Homebrew with a remote script, remove unmanaged packages, run configuration-controlled shell commands, handle credentials or SSH keys, start GitHub authentication, collect telemetry, or load plugins.
+Devstrap plans before it applies and verifies each completed mutation. It does not install Homebrew with a remote script, remove unmanaged packages, run configuration-controlled shell commands, handle credentials or SSH private keys, start GitHub authentication, collect telemetry, or load plugins. SSH support only writes its own explicitly adopted block in `~/.ssh/config`.
 
 `devstrap export` writes only supported non-sensitive state to `devstrap.generated.toml`; it never overwrites an existing file or the active configuration.
 

@@ -6,8 +6,9 @@ Providers inspect only the fields they own. A missing provider executable produc
 | --- | --- | --- | --- |
 | Homebrew | `homebrew.formulae.packages`, `homebrew.casks.packages` | `brew list --formula --full-name`, `brew list --cask --full-name` | `brew install <formula>` or `brew install --cask <cask>` |
 | mise | `mise.tools` | `mise ls --installed --json`, `mise ls --global --json` | `mise install <tool>@<selector>`, then `mise use --global <tool>@<selector>` |
-| Git | `git.default_branch`, `git.autocrlf`, `git.pull_rebase` | `git config --global --get <key>` | `git config --global <key> <value>` |
+| Git | typed global settings in `[git]` | `git config --global --get <key>` | `git config --global <key> <value>` |
 | GitHub CLI | diagnostic-only | `gh auth status` | none; Devstrap never invokes login |
+| SSH | typed `ssh.hosts` entries | inspect only Devstrap markers in `~/.ssh/config` | atomically update the Devstrap-managed block only |
 | VS Code | `vscode.extensions.packages` | `code --list-extensions` | `code --install-extension <id>` |
 | macOS | fields in `[macos]` | `defaults read` for each declared setting | `defaults write`, then restart Finder/Dock when needed |
 
@@ -21,7 +22,11 @@ Devstrap verifies that the requested selector is both installed and selected glo
 
 ## Git and GitHub CLI
 
-Git settings are restricted to `init.defaultBranch`, `core.autocrlf`, and `pull.rebase`; credentials are outside Devstrap’s scope. GitHub CLI is diagnostic-only in v0.1. Its configuration table is accepted for forward compatibility, but `required` does not change v0.1 reconciliation behavior.
+Git settings are restricted to `init.defaultBranch`, `core.autocrlf`, `pull.rebase`, `user.name`, `user.email`, `fetch.prune`, and `core.excludesFile`; credentials are outside Devstrap’s scope. Name, email, and excludes-file values are redacted in output and never exported. GitHub CLI is diagnostic-only in v0.1. Its configuration table is accepted for forward compatibility, but `required` does not change v0.1 reconciliation behavior.
+
+## SSH
+
+Devstrap supports only `Host`, `HostName`, `User`, `Port`, `IdentityFile`, `IdentitiesOnly`, `AddKeysToAgent`, and `UseKeychain` in its own marked block. It never reads private-key content and refuses arbitrary directives such as `ProxyCommand`. Existing unmarked SSH configuration requires `--adopt-ssh-config`; an explicit `Host *` policy also requires `--allow-ssh-wildcard` on that first write.
 
 ## VS Code
 

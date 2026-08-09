@@ -56,6 +56,9 @@ type Change struct {
 	After     string       `json:"after,omitempty"`
 	Message   string       `json:"message,omitempty"`
 	DependsOn []ResourceID `json:"depends_on,omitempty"`
+	// Sensitive prevents desired or observed values from reaching rendered output.
+	// Providers still receive the original values during apply and verification.
+	Sensitive bool `json:"-"`
 }
 
 type DiagnosticStatus string
@@ -99,6 +102,21 @@ type ApplyResult struct {
 	Skipped []ResourceID `json:"skipped,omitempty"`
 }
 type Platform struct{ OS, Arch string }
+
+// Redacted returns a copy suitable for terminal and JSON output. It retains
+// resource identity and action so a user can still safely review the plan.
+func (p Plan) Redacted() Plan {
+	result := p
+	result.Changes = append([]Change(nil), p.Changes...)
+	for index := range result.Changes {
+		if result.Changes[index].Sensitive {
+			result.Changes[index].Before = "[REDACTED]"
+			result.Changes[index].After = "[REDACTED]"
+			result.Changes[index].Message = ""
+		}
+	}
+	return result
+}
 
 func (p *Plan) Sort() {
 	sort.Slice(p.Changes, func(i, j int) bool {

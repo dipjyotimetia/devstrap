@@ -83,3 +83,28 @@ func TestRenderStatusSummarizesProviderHealthAndDrift(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderedPlansRedactSensitiveChangeValues(t *testing.T) {
+	secret := "person@example.test"
+	plan := core.Plan{SchemaVersion: core.JSONSchemaVersion, Changes: []core.Change{{
+		Resource:  core.ResourceID{Provider: "git", Type: "setting", Name: "user.email"},
+		Action:    core.ActionUpdate,
+		Before:    "old@example.test",
+		After:     secret,
+		Sensitive: true,
+	}}}
+	for _, render := range []func(*bytes.Buffer) error{
+		func(buffer *bytes.Buffer) error { return RenderPlan(buffer, plan, true, false) },
+		func(buffer *bytes.Buffer) error { return RenderPlan(buffer, plan, false, false) },
+		func(buffer *bytes.Buffer) error { return RenderDiff(buffer, plan, true) },
+		func(buffer *bytes.Buffer) error { return RenderDiff(buffer, plan, false) },
+	} {
+		var buffer bytes.Buffer
+		if err := render(&buffer); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(buffer.String(), secret) || strings.Contains(buffer.String(), "old@example.test") {
+			t.Fatalf("sensitive value leaked: %q", buffer.String())
+		}
+	}
+}

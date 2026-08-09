@@ -43,6 +43,19 @@ node = "stable"
 default_branch = "main"
 autocrlf = "input"
 pull_rebase = true
+fetch_prune = true
+# These values are redacted in plans and never exported.
+user_name = "Example Developer"
+user_email = "developer@example.test"
+excludes_file = "~/.config/git/ignore"
+
+# Devstrap manages only its own marked block in ~/.ssh/config.
+# Literal selectors and the exact wildcard "*" are supported.
+[[ssh.hosts]]
+host = "*"
+identity_file = "~/.ssh/id_ed25519"
+add_keys_to_agent = true
+use_keychain = true
 
 # Reserved configuration recognised by the schema. GitHub state is diagnostic-only in v0.1.
 [github]
@@ -66,6 +79,12 @@ trackpad_tap_to_click = true
 All sections are optional. Only declared values are observed and reconciled, except that provider availability and GitHub CLI diagnostics may appear in a plan/doctor result. The legacy `github.required` field remains accepted for existing files; both GitHub fields are diagnostic-only in v0.1.
 
 `macos.show_hidden_files` is accepted as the PRD-facing alias for `macos.finder_show_all_files`; do not set both in the same resolved configuration.
+
+## SSH managed block
+
+When `ssh.hosts` is declared, Devstrap reconciles only a generated block between its own markers in `~/.ssh/config`; all unrelated content is preserved. It never reads a private key, `known_hosts`, SSH agent state, or keychain data.
+
+For an existing SSH config, the first mutation requires `devstrap apply --adopt-ssh-config`. A desired `host = "*"` additionally requires `--allow-ssh-wildcard` during that first apply. Other wildcard, negated, and multi-host selectors are rejected. Devstrap writes its result atomically with mode `0600` and refuses symlinks or malformed marker blocks.
 
 `mise.tools` is a map of tool name to requested selector. Devstrap passes each selector to mise as a structured `tool@selector` argument; it does not evaluate it through a shell. Selectors such as `stable` are valid mise inputs.
 

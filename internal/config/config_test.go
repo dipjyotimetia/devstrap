@@ -140,6 +140,87 @@ func TestStarterTemplatesUseValidCanonicalConfiguration(t *testing.T) {
 	}
 }
 
+func TestLoadSupportsExpandedGitAndTypedSSHHosts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devstrap.toml")
+	contents := `version = 1
+[git]
+user_name = "Example Developer"
+user_email = "example@example.test"
+fetch_prune = true
+excludes_file = "~/.config/git/ignore"
+
+[[ssh.hosts]]
+host = "*"
+identity_file = "~/.ssh/id_ed25519"
+add_keys_to_agent = true
+use_keychain = true
+`
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Git.UserEmail == nil || *cfg.Git.UserEmail != "example@example.test" || cfg.Git.FetchPrune == nil || !*cfg.Git.FetchPrune {
+		t.Fatalf("git config = %#v", cfg.Git)
+	}
+	if len(cfg.SSH.Hosts) != 1 || cfg.SSH.Hosts[0].Host != "*" || cfg.SSH.Hosts[0].IdentityFile == nil {
+		t.Fatalf("ssh config = %#v", cfg.SSH)
+	}
+}
+
+func TestLoadMergesSSHHostsBySelectorAcrossProfiles(t *testing.T) {
+	dir := t.TempDir()
+	profiles := filepath.Join(dir, ".devstrap", "profiles")
+	if err := os.MkdirAll(profiles, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profiles, "base.toml"), []byte(`[[ssh.hosts]]
+host = "*"
+add_keys_to_agent = true
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "devstrap.toml")
+	if err := os.WriteFile(path, []byte(`version = 1
+[profile]
+extends = ["base"]
+[[ssh.hosts]]
+host = "*"
+use_keychain = true
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := cfg.SSH.Hosts[0]
+	if host.AddKeysToAgent == nil || !*host.AddKeysToAgent || host.UseKeychain == nil || !*host.UseKeychain {
+		t.Fatalf("merged ssh host = %#v", host)
+	}
+}
+
+func TestLoadRejectsUnsafeSSHHostConfiguration(t *testing.T) {
+	for name, contents := range map[string]string{
+		"pattern":    "version = 1\n[[ssh.hosts]]\nhost = \"*.example.test\"\n",
+		"unknown":    "version = 1\n[[ssh.hosts]]\nhost = \"*\"\nproxy_command = \"bad\"\n",
+		"duplicate":  "version = 1\n[[ssh.hosts]]\nhost = \"*\"\n[[ssh.hosts]]\nhost = \"*\"\n",
+		"whitespace": "version = 1\n[[ssh.hosts]]\nhost = \"*\"\nidentity_file = \"~/.ssh/my key\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "devstrap.toml")
+			if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(path); err == nil {
+				t.Fatal("Load() error = nil")
+			}
+		})
+	}
+}
+
 func TestLoadRejectsUnknownCanonicalPackageField(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "devstrap.toml")

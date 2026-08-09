@@ -91,6 +91,7 @@ type Node struct {
 }
 type ExecutionResult struct {
 	Completed, Failed, Skipped []string
+	Errors                     map[string]error
 	Err                        error
 }
 
@@ -120,7 +121,7 @@ func Execute(ctx context.Context, nodes []Node, parallelism int) ExecutionResult
 			dependants[dependency] = append(dependants[dependency], node.ID)
 		}
 	}
-	status, result := map[string]string{}, ExecutionResult{}
+	status, result := map[string]string{}, ExecutionResult{Errors: map[string]error{}}
 	ready := []string{}
 	for id, count := range remaining {
 		if count == 0 {
@@ -174,6 +175,7 @@ func Execute(ctx context.Context, nodes []Node, parallelism int) ExecutionResult
 			if outcome.err != nil {
 				status[outcome.id] = "failed"
 				result.Failed = append(result.Failed, outcome.id)
+				result.Errors[outcome.id] = outcome.err
 			} else {
 				status[outcome.id] = "done"
 				result.Completed = append(result.Completed, outcome.id)
