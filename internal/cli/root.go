@@ -34,13 +34,15 @@ var (
 )
 
 type options struct {
-	configPath                 string
-	logLevel, logFormat        string
-	json, noColor, dryRun, yes bool
-	parallelism                int
-	discoverConfig             func(string) (string, error)
-	exportState                func(context.Context) (config.Config, error)
-	providerFactory            func(config.Config, bool, *slog.Logger) ([]engine.Provider, map[string]engine.Provider)
+	configPath           string
+	profile              string
+	logLevel, logFormat  string
+	json, noColor, quiet bool
+	dryRun, yes          bool
+	parallelism          int
+	discoverConfig       func(string) (string, error)
+	exportState          func(context.Context) (config.Config, error)
+	providerFactory      func(config.Config, bool, *slog.Logger) ([]engine.Provider, map[string]engine.Provider)
 }
 type CodedError struct {
 	Code core.ExitCode
@@ -88,8 +90,10 @@ func newRoot(in io.Reader, out, errOut io.Writer, overrides *options) *cobra.Com
 	root.SetOut(out)
 	root.SetErr(errOut)
 	root.PersistentFlags().StringVarP(&o.configPath, "config", "c", "", "configuration file")
+	root.PersistentFlags().StringVar(&o.profile, "profile", "", "development profile")
 	root.PersistentFlags().BoolVar(&o.json, "json", false, "render machine-readable JSON")
 	root.PersistentFlags().BoolVar(&o.noColor, "no-color", false, "disable colour output")
+	root.PersistentFlags().BoolVarP(&o.quiet, "quiet", "q", false, "suppress non-essential output")
 	root.PersistentFlags().BoolVar(&o.dryRun, "dry-run", false, "show mutations without executing them")
 	root.PersistentFlags().BoolVarP(&o.yes, "yes", "y", false, "approve apply without a prompt")
 	root.PersistentFlags().IntVarP(&o.parallelism, "parallelism", "p", 4, "maximum independent operations")
@@ -103,7 +107,7 @@ func newRoot(in io.Reader, out, errOut io.Writer, overrides *options) *cobra.Com
 		cmd.SetContext(logging.WithLogger(cmd.Context(), logger.With("run_id", logging.NewRunID(), "command_path", cmd.CommandPath())))
 		return nil
 	}
-	root.AddCommand(initCommand(o), validateCommand(o), planCommand(o, "plan", false), planCommand(o, "diff", true), planCommand(o, "status", false), providersCommand(), applyCommand(o), doctorCommand(o), exportCommand(o), completionCommand(root), &cobra.Command{Use: "version", RunE: func(cmd *cobra.Command, args []string) error {
+	root.AddCommand(initCommand(o), validateCommand(o), planCommand(o, "plan", false), planCommand(o, "diff", true), planCommand(o, "status", false), providersCommand(o), profilesCommand(o), applyCommand(o), doctorCommand(o), exportCommand(o), completionCommand(root), &cobra.Command{Use: "version", RunE: func(cmd *cobra.Command, args []string) error {
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), Version)
 		return err
 	}})
@@ -119,6 +123,9 @@ func requireMacOS() error {
 func load(o *options) (config.Config, error) {
 	if err := requireMacOS(); err != nil {
 		return config.Config{}, err
+	}
+	if o.profile != "" {
+		return config.Config{}, CodedError{core.ExitInvalid, fmt.Errorf("--profile is currently supported only with devstrap init")}
 	}
 	discover := o.discoverConfig
 	if discover == nil {
@@ -143,7 +150,7 @@ func defaultProviderSet(cfg config.Config, dryRun bool, logger *slog.Logger) ([]
 	}
 	return items, byName
 }
-func build(ctx context.Context, o *options) (core.Plan, map[string]engine.Provider, error) {
+func build(ctx context.Context, o *options, target string) (core.Plan, map[string]engine.Provider, error) {
 	cfg, err := load(o)
 	if err != nil {
 		return core.Plan{}, nil, err
@@ -153,26 +160,41 @@ func build(ctx context.Context, o *options) (core.Plan, map[string]engine.Provid
 		factory = defaultProviderSet
 	}
 	all, byName := factory(cfg, o.dryRun, logging.FromContext(ctx))
+	if target != "" {
+		provider, ok := byName[target]
+		if !ok {
+			return core.Plan{}, nil, CodedError{core.ExitInvalid, fmt.Errorf("unknown provider %q", target)}
+		}
+		return engine.BuildPlan(ctx, []engine.Provider{provider}), map[string]engine.Provider{target: provider}, nil
+	}
 	return engine.BuildPlan(ctx, all), byName, nil
+}
+
+func renderPlan(writer io.Writer, plan core.Plan, o *options) error {
+	if o.quiet && !o.json {
+		return nil
+	}
+	return output.RenderPlan(writer, plan, o.json, !o.noColor)
 }
 
 func validateCommand(o *options) *cobra.Command {
 	return &cobra.Command{Use: "validate", Short: "Validate configuration without providers", RunE: func(cmd *cobra.Command, args []string) error {
 		_, err := load(o)
-		if err == nil {
+		if err == nil && (!o.quiet || o.json) {
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Configuration is valid.")
 		}
 		return err
 	}}
 }
 func planCommand(o *options, use string, check bool) *cobra.Command {
-	checkRequested := false
+	var checkRequested bool
+	var target string
 	command := &cobra.Command{Use: use, Short: "Detect workstation state and show the reconciliation plan", RunE: func(cmd *cobra.Command, args []string) error {
-		plan, _, err := build(cmd.Context(), o)
+		plan, _, err := build(cmd.Context(), o, target)
 		if err != nil {
 			return err
 		}
-		if err := output.RenderPlan(cmd.OutOrStdout(), plan, o.json, !o.noColor); err != nil {
+		if err := renderPlan(cmd.OutOrStdout(), plan, o); err != nil {
 			return err
 		}
 		if (check || checkRequested) && plan.HasChanges() {
@@ -183,12 +205,16 @@ func planCommand(o *options, use string, check bool) *cobra.Command {
 	if use == "plan" {
 		command.Flags().BoolVar(&checkRequested, "check", false, "exit 4 when changes are planned")
 	}
+	command.Flags().StringVar(&target, "target", "", "limit reconciliation to one provider")
 	return command
 }
-func providersCommand() *cobra.Command {
+func providersCommand(o *options) *cobra.Command {
 	return &cobra.Command{Use: "providers", Short: "List built-in providers", RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireMacOS(); err != nil {
 			return err
+		}
+		if o.quiet && !o.json {
+			return nil
 		}
 		for _, name := range []string{"homebrew", "mise", "git", "github", "vscode", "macos"} {
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), name); err != nil {
@@ -199,13 +225,32 @@ func providersCommand() *cobra.Command {
 	}}
 }
 
+func profilesCommand(o *options) *cobra.Command {
+	return &cobra.Command{Use: "profiles", Short: "List starter development profiles", RunE: func(cmd *cobra.Command, args []string) error {
+		if o.quiet && !o.json {
+			return nil
+		}
+		profiles := config.Templates()
+		if o.json {
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(profiles)
+		}
+		for _, profile := range profiles {
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), profile.Name); err != nil {
+				return err
+			}
+		}
+		return nil
+	}}
+}
+
 func applyCommand(o *options) *cobra.Command {
-	return &cobra.Command{Use: "apply", Short: "Apply the declared workstation plan", RunE: func(cmd *cobra.Command, args []string) error {
-		plan, byName, err := build(cmd.Context(), o)
+	var target string
+	command := &cobra.Command{Use: "apply", Short: "Apply the declared workstation plan", RunE: func(cmd *cobra.Command, args []string) error {
+		plan, byName, err := build(cmd.Context(), o, target)
 		if err != nil {
 			return err
 		}
-		if err := output.RenderPlan(cmd.OutOrStdout(), plan, o.json, !o.noColor); err != nil {
+		if err := renderPlan(cmd.OutOrStdout(), plan, o); err != nil {
 			return err
 		}
 		if !plan.HasChanges() {
@@ -249,34 +294,42 @@ func applyCommand(o *options) *cobra.Command {
 		if len(result.Failed) > 0 {
 			return CodedError{core.ExitApplyFailed, fmt.Errorf("apply failed for %s", strings.Join(result.Failed, ", "))}
 		}
+		if o.quiet || o.json {
+			return nil
+		}
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "Applied %d change(s).\n", len(result.Completed))
 		return err
 	}}
+	command.Flags().StringVar(&target, "target", "", "limit reconciliation to one provider")
+	return command
 }
 
 func doctorCommand(o *options) *cobra.Command {
-	var selected string
+	var target, provider string
 	command := &cobra.Command{Use: "doctor", Short: "Report prerequisite and configuration diagnostics", RunE: func(cmd *cobra.Command, args []string) error {
-		plan, byName, err := build(cmd.Context(), o)
+		selected, err := selectedTarget(target, provider)
+		if err != nil {
+			return CodedError{core.ExitInvalid, err}
+		}
+		plan, _, err := build(cmd.Context(), o, selected)
 		if err != nil {
 			return err
 		}
-		if selected != "" {
-			if _, ok := byName[selected]; !ok {
-				return CodedError{core.ExitInvalid, fmt.Errorf("unknown provider %q", selected)}
-			}
-			filtered := []core.Diagnostic{}
-			for _, diagnostic := range plan.Diagnostics {
-				if diagnostic.Provider == selected {
-					filtered = append(filtered, diagnostic)
-				}
-			}
-			plan.Diagnostics = filtered
-		}
-		return output.RenderPlan(cmd.OutOrStdout(), plan, o.json, !o.noColor)
+		return renderPlan(cmd.OutOrStdout(), plan, o)
 	}}
-	command.Flags().StringVar(&selected, "provider", "", "limit diagnostics to one provider")
+	command.Flags().StringVar(&target, "target", "", "limit diagnostics to one provider")
+	command.Flags().StringVar(&provider, "provider", "", "limit diagnostics to one provider (deprecated: use --target)")
 	return command
+}
+
+func selectedTarget(target, provider string) (string, error) {
+	if target != "" && provider != "" && target != provider {
+		return "", fmt.Errorf("--target and --provider must identify the same provider")
+	}
+	if target != "" {
+		return target, nil
+	}
+	return provider, nil
 }
 
 func exportCommand(o *options) *cobra.Command {
@@ -318,6 +371,9 @@ func exportCommand(o *options) *cobra.Command {
 func (o *options) activeConfigPath() (string, error) {
 	if err := requireMacOS(); err != nil {
 		return "", err
+	}
+	if o.profile != "" {
+		return "", CodedError{core.ExitInvalid, fmt.Errorf("--profile is currently supported only with devstrap init")}
 	}
 	discover := config.Discover
 	if o.discoverConfig != nil {
@@ -677,12 +733,24 @@ func sortedUniqueStrings(values []string) []string {
 
 func initCommand(o *options) *cobra.Command {
 	var destination, template string
+	var nonInteractive, force bool
 	command := &cobra.Command{Use: "init", Short: "Create a starter devstrap.toml", RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireMacOS(); err != nil {
 			return err
 		}
-		if _, err := os.Stat(destination); err == nil {
-			return CodedError{core.ExitInvalid, fmt.Errorf("refusing to overwrite %s", destination)}
+		if template != "" && o.profile != "" && template != o.profile {
+			return CodedError{core.ExitInvalid, fmt.Errorf("--profile and --template must identify the same starter profile")}
+		}
+		if template == "" {
+			template = o.profile
+		}
+		if nonInteractive && template == "" {
+			return CodedError{core.ExitInvalid, fmt.Errorf("non-interactive init requires --profile or --template")}
+		}
+		if _, err := os.Lstat(destination); err == nil && !force {
+			return CodedError{core.ExitInvalid, fmt.Errorf("refusing to overwrite %s (use --force to replace it)", destination)}
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 		templates := config.Templates()
 		if template == "" {
@@ -696,8 +764,14 @@ func initCommand(o *options) *cobra.Command {
 		}
 		for _, item := range templates {
 			if item.Name == template {
-				if err := os.WriteFile(destination, []byte(item.TOML), 0o600); err != nil {
+				if err := writeInitialConfig(destination, []byte(item.TOML), force); err != nil {
+					if errors.Is(err, os.ErrExist) {
+						return CodedError{core.ExitInvalid, fmt.Errorf("refusing to overwrite %s (use --force to replace it)", destination)}
+					}
 					return err
+				}
+				if o.quiet && !o.json {
+					return nil
 				}
 				_, writeErr := fmt.Fprintln(cmd.OutOrStdout(), destination)
 				return writeErr
@@ -707,7 +781,16 @@ func initCommand(o *options) *cobra.Command {
 	}}
 	command.Flags().StringVarP(&destination, "output", "o", "devstrap.toml", "starter configuration path")
 	command.Flags().StringVar(&template, "template", "", "template name")
+	command.Flags().BoolVar(&nonInteractive, "non-interactive", false, "require an explicit starter profile")
+	command.Flags().BoolVarP(&force, "force", "f", false, "replace an existing starter configuration")
 	return command
+}
+
+func writeInitialConfig(path string, data []byte, force bool) error {
+	if !force {
+		return writeExport(path, data)
+	}
+	return os.WriteFile(path, data, 0o600)
 }
 func completionCommand(root *cobra.Command) *cobra.Command {
 	return &cobra.Command{Use: "completion [bash|zsh|fish]", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
