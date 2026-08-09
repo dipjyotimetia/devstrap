@@ -9,6 +9,7 @@ Providers inspect only the fields they own. A missing provider executable produc
 | Git | typed global settings in `[git]` | `git config --global --get <key>` | `git config --global <key> <value>` |
 | GitHub CLI | diagnostic-only | `gh auth status` | none; Devstrap never invokes login |
 | SSH | typed `ssh.hosts` entries | inspect only Devstrap markers in `~/.ssh/config` | atomically update the Devstrap-managed block only |
+| Zsh | typed `shell.zsh` entries | inspect only Devstrap markers in `~/.zshrc`; check declared integration availability | atomically update the Devstrap-managed block only |
 | VS Code | `vscode.extensions.packages` | `code --list-extensions` | `code --install-extension <id>` |
 | macOS | fields in `[macos]` | `defaults read` for each declared setting | `defaults write`, then restart Finder/Dock when needed |
 
@@ -18,7 +19,11 @@ Only explicitly listed formulae and casks are managed. Devstrap does not uninsta
 
 ## mise
 
-Devstrap verifies that the requested selector is both installed and selected globally. It does not manage shell activation, projects, plugins, or arbitrary mise configuration.
+Devstrap verifies that the requested selector is both installed and selected globally. Declare `mise` in Homebrew formulae when Devstrap should install it. Zsh activation is opt-in through `shell.zsh.integrations = ["mise"]`; it does not manage projects, plugins, or arbitrary mise configuration.
+
+## Zsh
+
+Devstrap supports declared PATH entries and fixed activation blocks for mise, fzf, direnv, zoxide, and completion. It reads `.zshrc` locally only to locate its markers and fixed conflict signatures, but never renders or exports unowned aliases, functions, themes, plugins, or environment-variable values. An unmanaged fnm or asdf activation blocks a declared mise integration until you retire it manually; SDKMAN remains advisory because it commonly manages independent JVM tooling. Existing Zsh configuration requires explicit `--adopt-zsh-config`; the provider never removes unowned configuration.
 
 ## Git and GitHub CLI
 

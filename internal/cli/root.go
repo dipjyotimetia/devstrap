@@ -40,6 +40,7 @@ type options struct {
 	json, noColor, quiet bool
 	dryRun, yes          bool
 	adoptSSHConfig       bool
+	adoptZshConfig       bool
 	allowSSHWildcard     bool
 	parallelism          int
 	discoverConfig       func(string) (string, error)
@@ -146,7 +147,7 @@ func load(o *options) (config.Config, error) {
 func defaultProviderSet(cfg config.Config, dryRun bool, logger *slog.Logger) ([]engine.Provider, map[string]engine.Provider) {
 	runner := execx.SystemRunner{DryRun: dryRun, Logger: logger.With("component", "runner")}
 	files := execx.SystemFiles{DryRunMode: dryRun, Logger: logger.With("component", "filesystem")}
-	items := []engine.Provider{providers.NewHomebrew(cfg, runner), providers.NewMise(cfg, runner), providers.NewGit(cfg, runner), providers.NewGitHub(cfg, runner), providers.NewSSH(cfg, files), providers.NewVSCode(cfg, runner), providers.NewMacOS(cfg, runner)}
+	items := []engine.Provider{providers.NewHomebrew(cfg, runner), providers.NewMise(cfg, runner), providers.NewGit(cfg, runner), providers.NewGitHub(cfg, runner), providers.NewSSH(cfg, files), providers.NewVSCode(cfg, runner), providers.NewMacOS(cfg, runner), providers.NewZsh(cfg, files, runner)}
 	byName := map[string]engine.Provider{}
 	for _, item := range items {
 		byName[item.Name()] = item
@@ -237,7 +238,7 @@ func providersCommand(o *options) *cobra.Command {
 		if o.quiet && !o.json {
 			return nil
 		}
-		for _, name := range []string{"homebrew", "mise", "git", "github", "ssh", "vscode", "macos"} {
+		for _, name := range []string{"homebrew", "mise", "git", "github", "ssh", "vscode", "macos", "zsh"} {
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), name); err != nil {
 				return err
 			}
@@ -280,6 +281,9 @@ func applyCommand(o *options) *cobra.Command {
 		if ssh, ok := byName["ssh"].(*providers.SSH); ok {
 			ssh.AuthorizeAdoption(o.adoptSSHConfig, o.allowSSHWildcard)
 		}
+		if zsh, ok := byName["zsh"].(*providers.Zsh); ok {
+			zsh.AuthorizeAdoption(o.adoptZshConfig)
+		}
 		if !o.dryRun && !o.yes {
 			stat, _ := os.Stdin.Stat()
 			if stat == nil || stat.Mode()&os.ModeCharDevice == 0 {
@@ -301,7 +305,7 @@ func applyCommand(o *options) *cobra.Command {
 			}
 			change := change
 			provider := byName[change.Resource.Provider]
-			nodes = append(nodes, engine.Node{ID: change.Resource.String(), Serial: change.Resource.Provider == "homebrew" || change.Resource.Provider == "mise" || change.Resource.Provider == "macos" || change.Resource.Provider == "ssh", Run: func(ctx context.Context) error {
+			nodes = append(nodes, engine.Node{ID: change.Resource.String(), Serial: change.Resource.Provider == "homebrew" || change.Resource.Provider == "mise" || change.Resource.Provider == "macos" || change.Resource.Provider == "ssh" || change.Resource.Provider == "zsh", Run: func(ctx context.Context) error {
 				if err := provider.Apply(ctx, change); err != nil {
 					return err
 				}
@@ -326,6 +330,7 @@ func applyCommand(o *options) *cobra.Command {
 	}}
 	command.Flags().StringVar(&target, "target", "", "limit reconciliation to one provider")
 	command.Flags().BoolVar(&o.adoptSSHConfig, "adopt-ssh-config", false, "allow adding a Devstrap-managed block to an existing SSH config")
+	command.Flags().BoolVar(&o.adoptZshConfig, "adopt-zsh-config", false, "allow adding a Devstrap-managed block to an existing Zsh config")
 	command.Flags().BoolVar(&o.allowSSHWildcard, "allow-ssh-wildcard", false, "allow first creation of an explicit Host * SSH policy")
 	return command
 }

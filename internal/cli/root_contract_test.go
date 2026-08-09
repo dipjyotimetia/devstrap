@@ -150,6 +150,19 @@ func TestProfilesListsStarterProfiles(t *testing.T) {
 	}
 }
 
+func TestProvidersListsZsh(t *testing.T) {
+	setTestDarwin(t)
+	var stdout, stderr bytes.Buffer
+	root := NewRoot(bytes.NewReader(nil), &stdout, &stderr)
+	root.SetArgs([]string{"providers"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout.String(), "zsh\n") {
+		t.Fatalf("providers output = %q", stdout.String())
+	}
+}
+
 func TestStateCommandsRejectGlobalProfileSelectionUntilConfigPrecedenceExists(t *testing.T) {
 	setTestDarwin(t)
 	configPath := filepath.Join(t.TempDir(), "devstrap.toml")

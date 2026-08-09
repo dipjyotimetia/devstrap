@@ -1,12 +1,16 @@
 version = 1
 
 [homebrew]
-formulae = ["git", "jq"]
+formulae = ["git", "jq", "mise"]
 casks = ["visual-studio-code"]
 
 [mise.tools]
 go = "1.26"
 node = "stable"
+
+[shell.zsh]
+path = ["$HOME/.local/bin"]
+integrations = ["mise", "fzf", "direnv", "zoxide", "completion"]
 
 [git]
 default_branch = "main"

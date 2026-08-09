@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -14,15 +15,23 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	root := cli.NewRoot(os.Stdin, os.Stdout, os.Stderr)
+	if code := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr); code != 0 {
+		os.Exit(code)
+	}
+}
+
+func run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) int {
+	root := cli.NewRoot(in, out, errOut)
+	root.SetArgs(args)
 	root.SetContext(ctx)
 	if err := root.Execute(); err != nil {
 		var coded cli.CodedError
 		if errors.As(err, &coded) {
-			fmt.Fprintln(os.Stderr, coded.Err)
+			_, _ = fmt.Fprintln(errOut, coded.Err)
 		} else {
-			fmt.Fprintln(os.Stderr, err)
+			_, _ = fmt.Fprintln(errOut, err)
 		}
-		os.Exit(cli.ExitCode(err))
+		return cli.ExitCode(err)
 	}
+	return 0
 }

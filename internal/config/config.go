@@ -26,6 +26,7 @@ type Config struct {
 	SSH      SSH      `toml:"ssh"`
 	VSCode   VSCode   `toml:"vscode"`
 	MacOS    MacOS    `toml:"macos"`
+	Shell    Shell    `toml:"shell"`
 }
 type Profile struct {
 	Name    string   `toml:"name"`
@@ -78,6 +79,13 @@ type MacOS struct {
 	ScreenshotLocation *string `toml:"screenshot_location"`
 	KeyRepeat          *int    `toml:"key_repeat"`
 	TrackpadTapToClick *bool   `toml:"trackpad_tap_to_click"`
+}
+type Shell struct {
+	Zsh Zsh `toml:"zsh"`
+}
+type Zsh struct {
+	Path         []string `toml:"path"`
+	Integrations []string `toml:"integrations"`
 }
 
 // Discover finds configuration in command-line, project, user, XDG, then macOS user locations.
@@ -348,7 +356,7 @@ func packageRepresentationConflict(key string, existing, value any) bool {
 }
 
 func validateRaw(raw map[string]any) error {
-	if err := rejectUnknown(raw, "", "version", "profiles", "profile", "homebrew", "mise", "git", "github", "ssh", "vscode", "macos"); err != nil {
+	if err := rejectUnknown(raw, "", "version", "profiles", "profile", "homebrew", "mise", "git", "github", "ssh", "vscode", "macos", "shell"); err != nil {
 		return err
 	}
 	if _, err := stringList(raw["profiles"], "profiles"); err != nil {
@@ -429,6 +437,34 @@ func validateRaw(raw map[string]any) error {
 	} else if macos != nil {
 		if err := rejectUnknown(macos, "macos", "finder_show_all_files", "show_hidden_files", "dock_autohide", "screenshot_location", "key_repeat", "trackpad_tap_to_click"); err != nil {
 			return err
+		}
+	}
+	if shell, err := optionalTable(raw, "shell"); err != nil {
+		return err
+	} else if shell != nil {
+		if err := rejectUnknown(shell, "shell", "zsh"); err != nil {
+			return err
+		}
+		if zsh, err := optionalTable(shell, "zsh"); err != nil {
+			return err
+		} else if zsh != nil {
+			if err := rejectUnknown(zsh, "shell.zsh", "path", "integrations"); err != nil {
+				return err
+			}
+			path, err := stringList(zsh["path"], "shell.zsh.path")
+			if err != nil {
+				return err
+			}
+			if hasDuplicate(path) {
+				return errors.New("duplicate resource in shell.zsh.path")
+			}
+			integrations, err := stringList(zsh["integrations"], "shell.zsh.integrations")
+			if err != nil {
+				return err
+			}
+			if hasDuplicate(integrations) {
+				return errors.New("duplicate resource in shell.zsh.integrations")
+			}
 		}
 	}
 	return nil
@@ -603,6 +639,31 @@ func validate(cfg *Config) error {
 	}
 	if err := validateSSH(cfg.SSH); err != nil {
 		return err
+	}
+	if err := validateZsh(cfg.Shell.Zsh); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateZsh(zsh Zsh) error {
+	if hasDuplicate(zsh.Path) {
+		return errors.New("duplicate resource in shell.zsh.path")
+	}
+	if hasDuplicate(zsh.Integrations) {
+		return errors.New("duplicate resource in shell.zsh.integrations")
+	}
+	for _, entry := range zsh.Path {
+		if strings.TrimSpace(entry) == "" || containsControl(entry) || strings.ContainsAny(entry, " \t;|&<>()`'\\\"") || (!strings.HasPrefix(entry, "/") && !strings.HasPrefix(entry, "$HOME/")) {
+			return fmt.Errorf("shell.zsh.path entry %q must be an absolute path or start with $HOME/ without shell syntax", entry)
+		}
+	}
+	for _, integration := range zsh.Integrations {
+		switch integration {
+		case "mise", "fzf", "direnv", "zoxide", "completion":
+		default:
+			return fmt.Errorf("unsupported shell.zsh integration %q", integration)
+		}
 	}
 	return nil
 }
