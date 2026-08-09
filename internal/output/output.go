@@ -17,6 +17,10 @@ func RenderPlan(writer io.Writer, plan core.Plan, jsonOutput, color bool) error 
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(plan)
 	}
+	if len(plan.Changes) == 0 && len(plan.Diagnostics) == 0 {
+		_, err := fmt.Fprintln(writer, "No changes required.")
+		return err
+	}
 	for _, change := range plan.Changes {
 		if _, err := fmt.Fprintf(writer, "%s %s", strings.ToUpper(string(change.Action)), change.Resource.String()); err != nil {
 			return err

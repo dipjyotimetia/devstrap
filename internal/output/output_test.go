@@ -25,3 +25,13 @@ func TestRenderPlanTextAndJSONAreStable(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestRenderPlanStatesWhenNoChangesAreRequired(t *testing.T) {
+	var output bytes.Buffer
+	if err := RenderPlan(&output, core.Plan{SchemaVersion: core.JSONSchemaVersion}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := output.String(); got != "No changes required.\n" {
+		t.Fatalf("output = %q", got)
+	}
+}
