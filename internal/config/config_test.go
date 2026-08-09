@@ -60,6 +60,178 @@ node = "stable"
 	if got := cfg.Mise.Tools["node"]; got != "stable" {
 		t.Fatalf("node version = %q", got)
 	}
+	if got, want := strings.Join(cfg.Profiles, ","), "base"; got != want {
+		t.Fatalf("profiles = %q, want %q", got, want)
+	}
+}
+
+func TestLoadAcceptsCanonicalNestedPackageBlocks(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "devstrap.toml")
+	contents := `version = 1
+[homebrew.formulae]
+packages = ["git", "jq"]
+
+[homebrew.casks]
+packages = ["visual-studio-code"]
+
+[vscode.extensions]
+packages = ["golang.go"]
+`
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(cfg.Homebrew.Formulae, ","), "git,jq"; got != want {
+		t.Fatalf("formulae = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(cfg.Homebrew.Casks, ","), "visual-studio-code"; got != want {
+		t.Fatalf("casks = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(cfg.VSCode.Extensions, ","), "golang.go"; got != want {
+		t.Fatalf("extensions = %q, want %q", got, want)
+	}
+}
+
+func TestLoadRejectsUnknownCanonicalPackageField(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "devstrap.toml")
+	contents := `version = 1
+[homebrew.formulae]
+packages = ["git"]
+source = "custom"
+`
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := Load(path)
+	if err == nil || !strings.Contains(err.Error(), "homebrew.formulae.source") {
+		t.Fatalf("expected unknown canonical field error, got %v", err)
+	}
+}
+
+func TestLoadResolvesProfileExtendsAndRetainsProfileName(t *testing.T) {
+	dir := t.TempDir()
+	profiles := filepath.Join(dir, ".devstrap", "profiles")
+	if err := os.MkdirAll(profiles, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profiles, "base.toml"), []byte(`[homebrew.formulae]
+packages = ["git"]
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "devstrap.toml")
+	if err := os.WriteFile(path, []byte(`version = 1
+[profile]
+name = "go-engineer"
+extends = ["base"]
+
+[homebrew.formulae]
+packages = ["golangci-lint"]
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Profile.Name != "go-engineer" {
+		t.Fatalf("profile name = %q", cfg.Profile.Name)
+	}
+	if got, want := strings.Join(cfg.Homebrew.Formulae, ","), "git,golangci-lint"; got != want {
+		t.Fatalf("formulae = %q, want %q", got, want)
+	}
+}
+
+func TestLoadRejectsMixedLegacyAndCanonicalPackageRepresentationsAcrossProfiles(t *testing.T) {
+	dir := t.TempDir()
+	profiles := filepath.Join(dir, ".devstrap", "profiles")
+	if err := os.MkdirAll(profiles, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profiles, "base.toml"), []byte(`[homebrew]
+formulae = ["git"]
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "devstrap.toml")
+	if err := os.WriteFile(path, []byte(`version = 1
+profiles = ["base"]
+[homebrew.formulae]
+packages = ["jq"]
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := Load(path)
+	if err == nil || !strings.Contains(err.Error(), "ambiguous package representation") {
+		t.Fatalf("expected mixed-representation error, got %v", err)
+	}
+}
+
+func TestDiscoverPrefersCanonicalProjectAndUserLocations(t *testing.T) {
+	dir := t.TempDir()
+	var err error
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldwd) })
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+
+	explicit := filepath.Join(dir, "explicit.toml")
+	writeConfigFile(t, explicit)
+	if got, err := Discover(explicit); err != nil || got != explicit {
+		t.Fatalf("explicit config = %q, %v", got, err)
+	}
+
+	project := filepath.Join(dir, "devstrap.toml")
+	hiddenProject := filepath.Join(dir, ".devstrap.toml")
+	userConfig := filepath.Join(home, ".config", "devstrap", "devstrap.toml")
+	writeConfigFile(t, project)
+	writeConfigFile(t, hiddenProject)
+	writeConfigFile(t, userConfig)
+	if got, err := Discover(""); err != nil || got != project {
+		t.Fatalf("project config = %q, %v", got, err)
+	}
+	if err := os.Remove(project); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Discover(""); err != nil || got != hiddenProject {
+		t.Fatalf("hidden project config = %q, %v", got, err)
+	}
+	if err := os.Remove(hiddenProject); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Discover(""); err != nil || got != userConfig {
+		t.Fatalf("user config = %q, %v", got, err)
+	}
+}
+
+func writeConfigFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("version = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestLoadRejectsProfileCycles(t *testing.T) {

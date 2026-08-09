@@ -18,12 +18,17 @@ const Version = 1
 type Config struct {
 	Version  int      `toml:"version"`
 	Profiles []string `toml:"profiles"`
+	Profile  Profile  `toml:"profile"`
 	Homebrew Homebrew `toml:"homebrew"`
 	Mise     Mise     `toml:"mise"`
 	Git      Git      `toml:"git"`
 	GitHub   GitHub   `toml:"github"`
 	VSCode   VSCode   `toml:"vscode"`
 	MacOS    MacOS    `toml:"macos"`
+}
+type Profile struct {
+	Name    string   `toml:"name"`
+	Extends []string `toml:"extends"`
 }
 type Homebrew struct {
 	Formulae []string `toml:"formulae"`
@@ -52,7 +57,7 @@ type MacOS struct {
 	TrackpadTapToClick *bool   `toml:"trackpad_tap_to_click"`
 }
 
-// Discover finds configuration in command-line, project, XDG, then macOS user locations.
+// Discover finds configuration in command-line, project, user, XDG, then macOS user locations.
 func Discover(explicit string) (string, error) {
 	if explicit != "" {
 		if _, err := os.Stat(explicit); err != nil {
@@ -72,7 +77,13 @@ func Discover(explicit string) (string, error) {
 	if xdg == "" {
 		xdg = filepath.Join(home, ".config")
 	}
-	for _, candidate := range []string{filepath.Join(cwd, "devstrap.toml"), filepath.Join(xdg, "devstrap", "config.toml"), filepath.Join(home, "Library", "Application Support", "devstrap", "config.toml")} {
+	for _, candidate := range []string{
+		filepath.Join(cwd, "devstrap.toml"),
+		filepath.Join(cwd, ".devstrap.toml"),
+		filepath.Join(home, ".config", "devstrap", "devstrap.toml"),
+		filepath.Join(xdg, "devstrap", "config.toml"),
+		filepath.Join(home, "Library", "Application Support", "devstrap", "config.toml"),
+	} {
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate, nil
 		}
@@ -89,8 +100,11 @@ func Load(path string) (Config, error) {
 	if _, err := toml.Decode(string(data), &root); err != nil {
 		return Config{}, fmt.Errorf("parse config: %w", err)
 	}
-	resolved, err := resolve(path, root, nil, map[string]bool{})
+	resolved, err := resolve(path, root, nil, map[string]bool{}, true)
 	if err != nil {
+		return Config{}, err
+	}
+	if err := normalizePackageRepresentations(resolved); err != nil {
 		return Config{}, err
 	}
 	var encoded bytes.Buffer
@@ -114,9 +128,15 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
-func resolve(configPath string, raw map[string]any, stack []string, visiting map[string]bool) (map[string]any, error) {
+func resolve(configPath string, raw map[string]any, stack []string, visiting map[string]bool, root bool) (map[string]any, error) {
+	if err := validateRaw(raw); err != nil {
+		return nil, err
+	}
 	result := map[string]any{}
-	profiles, _ := stringsOf(raw["profiles"])
+	profiles, err := requestedProfiles(raw)
+	if err != nil {
+		return nil, err
+	}
 	for _, name := range profiles {
 		if visiting[name] {
 			return nil, fmt.Errorf("profile cycle: %s", strings.Join(append(stack, name), " -> "))
@@ -131,17 +151,40 @@ func resolve(configPath string, raw map[string]any, stack []string, visiting map
 		if _, err := toml.Decode(string(data), &profile); err != nil {
 			return nil, fmt.Errorf("parse profile %q: %w", name, err)
 		}
-		child, err := resolve(configPath, profile, append(stack, name), visiting)
+		child, err := resolve(configPath, profile, append(stack, name), visiting, false)
 		if err != nil {
 			return nil, err
 		}
-		merge(result, child)
+		if err := merge(result, child); err != nil {
+			return nil, err
+		}
 		delete(visiting, name)
 	}
 	current := cloneMap(raw)
-	delete(current, "profiles")
-	merge(result, current)
+	if !root {
+		delete(current, "profiles")
+		delete(current, "profile")
+	}
+	if err := merge(result, current); err != nil {
+		return nil, err
+	}
 	return result, nil
+}
+
+func requestedProfiles(raw map[string]any) ([]string, error) {
+	profiles, err := stringList(raw["profiles"], "profiles")
+	if err != nil {
+		return nil, err
+	}
+	profile, ok := raw["profile"].(map[string]any)
+	if !ok || profile == nil {
+		return profiles, nil
+	}
+	extends, err := stringList(profile["extends"], "profile.extends")
+	if err != nil {
+		return nil, err
+	}
+	return unique(append(profiles, extends...)), nil
 }
 
 func cloneMap(src map[string]any) map[string]any {
@@ -155,24 +198,217 @@ func cloneMap(src map[string]any) map[string]any {
 	}
 	return dst
 }
-func merge(dst, src map[string]any) {
+func merge(dst, src map[string]any) error {
 	for k, value := range src {
+		existing, exists := dst[k]
 		if sourceMap, ok := value.(map[string]any); ok {
-			target, ok := dst[k].(map[string]any)
+			target, ok := existing.(map[string]any)
 			if !ok {
+				if exists && packageRepresentationConflict(k, existing, value) {
+					return fmt.Errorf("ambiguous package representation for %s", k)
+				}
 				target = map[string]any{}
 				dst[k] = target
 			}
-			merge(target, sourceMap)
+			if err := merge(target, sourceMap); err != nil {
+				return err
+			}
 			continue
 		}
 		if values, ok := stringsOf(value); ok {
-			existing, _ := stringsOf(dst[k])
-			dst[k] = unique(append(existing, values...))
+			if exists && packageRepresentationConflict(k, existing, value) {
+				return fmt.Errorf("ambiguous package representation for %s", k)
+			}
+			existingValues, _ := stringsOf(existing)
+			dst[k] = unique(append(existingValues, values...))
 			continue
 		}
 		dst[k] = value
 	}
+	return nil
+}
+
+func packageRepresentationConflict(key string, existing, value any) bool {
+	if key != "formulae" && key != "casks" && key != "extensions" {
+		return false
+	}
+	_, existingList := stringsOf(existing)
+	_, valueList := stringsOf(value)
+	_, existingTable := existing.(map[string]any)
+	_, valueTable := value.(map[string]any)
+	return (existingList && valueTable) || (existingTable && valueList)
+}
+
+func validateRaw(raw map[string]any) error {
+	if err := rejectUnknown(raw, "", "version", "profiles", "profile", "homebrew", "mise", "git", "github", "vscode", "macos"); err != nil {
+		return err
+	}
+	if _, err := stringList(raw["profiles"], "profiles"); err != nil {
+		return err
+	}
+	if profile, err := optionalTable(raw, "profile"); err != nil {
+		return err
+	} else if profile != nil {
+		if err := rejectUnknown(profile, "profile", "name", "extends"); err != nil {
+			return err
+		}
+		if _, err := stringList(profile["extends"], "profile.extends"); err != nil {
+			return err
+		}
+	}
+	if homebrew, err := optionalTable(raw, "homebrew"); err != nil {
+		return err
+	} else if homebrew != nil {
+		if err := rejectUnknown(homebrew, "homebrew", "formulae", "casks"); err != nil {
+			return err
+		}
+		if err := validatePackageDeclaration(homebrew, "formulae", "homebrew.formulae"); err != nil {
+			return err
+		}
+		if err := validatePackageDeclaration(homebrew, "casks", "homebrew.casks"); err != nil {
+			return err
+		}
+	}
+	if mise, err := optionalTable(raw, "mise"); err != nil {
+		return err
+	} else if mise != nil {
+		if err := rejectUnknown(mise, "mise", "tools"); err != nil {
+			return err
+		}
+	}
+	if git, err := optionalTable(raw, "git"); err != nil {
+		return err
+	} else if git != nil {
+		if err := rejectUnknown(git, "git", "default_branch", "autocrlf", "pull_rebase"); err != nil {
+			return err
+		}
+	}
+	if github, err := optionalTable(raw, "github"); err != nil {
+		return err
+	} else if github != nil {
+		if err := rejectUnknown(github, "github", "required"); err != nil {
+			return err
+		}
+	}
+	if vscode, err := optionalTable(raw, "vscode"); err != nil {
+		return err
+	} else if vscode != nil {
+		if err := rejectUnknown(vscode, "vscode", "install", "extensions"); err != nil {
+			return err
+		}
+		if err := validatePackageDeclaration(vscode, "extensions", "vscode.extensions"); err != nil {
+			return err
+		}
+	}
+	if macos, err := optionalTable(raw, "macos"); err != nil {
+		return err
+	} else if macos != nil {
+		if err := rejectUnknown(macos, "macos", "finder_show_all_files", "dock_autohide", "screenshot_location", "key_repeat", "trackpad_tap_to_click"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func normalizePackageRepresentations(raw map[string]any) error {
+	for _, declaration := range []struct {
+		container string
+		key       string
+		label     string
+	}{
+		{container: "homebrew", key: "formulae", label: "homebrew.formulae"},
+		{container: "homebrew", key: "casks", label: "homebrew.casks"},
+		{container: "vscode", key: "extensions", label: "vscode.extensions"},
+	} {
+		container, ok := raw[declaration.container].(map[string]any)
+		if !ok {
+			continue
+		}
+		value, ok := container[declaration.key]
+		if !ok {
+			continue
+		}
+		packages, canonical, err := packageList(value, declaration.label)
+		if err != nil {
+			return err
+		}
+		if canonical {
+			container[declaration.key] = packages
+		}
+	}
+	return nil
+}
+
+func validatePackageDeclaration(container map[string]any, key, label string) error {
+	value, ok := container[key]
+	if !ok {
+		return nil
+	}
+	_, _, err := packageList(value, label)
+	return err
+}
+
+func packageList(value any, label string) ([]string, bool, error) {
+	if packages, ok := stringsOf(value); ok {
+		return packages, false, nil
+	}
+	table, ok := value.(map[string]any)
+	if !ok {
+		return nil, false, fmt.Errorf("configuration field %s must be a package list", label)
+	}
+	if err := rejectUnknown(table, label, "packages"); err != nil {
+		return nil, false, err
+	}
+	packages, err := stringList(table["packages"], label+".packages")
+	if err != nil {
+		return nil, false, err
+	}
+	return packages, true, nil
+}
+
+func optionalTable(raw map[string]any, key string) (map[string]any, error) {
+	value, ok := raw[key]
+	if !ok {
+		return nil, nil
+	}
+	table, ok := value.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("configuration field %s must be a table", key)
+	}
+	return table, nil
+}
+
+func stringList(value any, label string) ([]string, error) {
+	if value == nil {
+		return nil, nil
+	}
+	values, ok := stringsOf(value)
+	if !ok {
+		return nil, fmt.Errorf("configuration field %s must be a string list", label)
+	}
+	return values, nil
+}
+
+func rejectUnknown(table map[string]any, prefix string, allowed ...string) error {
+	known := make(map[string]bool, len(allowed))
+	for _, key := range allowed {
+		known[key] = true
+	}
+	unknown := make([]string, 0)
+	for key := range table {
+		if !known[key] {
+			if prefix == "" {
+				unknown = append(unknown, key)
+			} else {
+				unknown = append(unknown, prefix+"."+key)
+			}
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	sort.Strings(unknown)
+	return fmt.Errorf("unknown configuration field(s): %s", strings.Join(unknown, ", "))
 }
 func stringsOf(value any) ([]string, bool) {
 	values, ok := value.([]any)
