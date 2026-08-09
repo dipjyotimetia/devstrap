@@ -35,3 +35,14 @@ func TestRenderPlanStatesWhenNoChangesAreRequired(t *testing.T) {
 		t.Fatalf("output = %q", got)
 	}
 }
+
+func TestRenderPlanRendersTypedDiagnostic(t *testing.T) {
+	var output bytes.Buffer
+	plan := core.Plan{SchemaVersion: core.JSONSchemaVersion, Diagnostics: []core.Diagnostic{{Status: core.DiagnosticWarning, Title: "GitHub CLI is not authenticated"}}}
+	if err := RenderPlan(&output, plan, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := output.String(); !strings.Contains(got, "WARNING: GitHub CLI is not authenticated") {
+		t.Fatalf("output = %q", got)
+	}
+}

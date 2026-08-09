@@ -35,7 +35,15 @@ func RenderPlan(writer io.Writer, plan core.Plan, jsonOutput, color bool) error 
 		}
 	}
 	for _, diagnostic := range plan.Diagnostics {
-		if _, err := fmt.Fprintf(writer, "%s: %s\n", strings.ToUpper(diagnostic.Severity), diagnostic.Message); err != nil {
+		severity := diagnostic.Severity
+		if severity == "" {
+			severity = string(diagnostic.Status)
+		}
+		message := diagnostic.Message
+		if message == "" {
+			message = diagnostic.Title
+		}
+		if _, err := fmt.Fprintf(writer, "%s: %s\n", strings.ToUpper(severity), message); err != nil {
 			return err
 		}
 	}

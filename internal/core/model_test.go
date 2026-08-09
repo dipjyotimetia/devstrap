@@ -16,3 +16,10 @@ func TestPlanSortsChangesByProviderTypeAndName(t *testing.T) {
 		t.Fatalf("second = %#v", got)
 	}
 }
+
+func TestDiagnosticSupportsTypedStatusFields(t *testing.T) {
+	diagnostic := Diagnostic{ID: "github.auth", Provider: "github", Status: DiagnosticWarning, Title: "GitHub CLI is not authenticated", Remediation: "Run gh auth login yourself."}
+	if diagnostic.Status != DiagnosticWarning || diagnostic.ID == "" || diagnostic.Title == "" {
+		t.Fatalf("diagnostic = %#v", diagnostic)
+	}
+}

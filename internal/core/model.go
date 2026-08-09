@@ -58,11 +58,26 @@ type Change struct {
 	DependsOn []ResourceID `json:"depends_on,omitempty"`
 }
 
+type DiagnosticStatus string
+
+const (
+	DiagnosticPass    DiagnosticStatus = "pass"
+	DiagnosticWarning DiagnosticStatus = "warning"
+	DiagnosticFail    DiagnosticStatus = "fail"
+	DiagnosticInfo    DiagnosticStatus = "info"
+)
+
+// Diagnostic carries structured PRD fields while retaining Severity and Message
+// for stable v0.1 provider and JSON compatibility.
 type Diagnostic struct {
-	Provider    string `json:"provider,omitempty"`
-	Severity    string `json:"severity"`
-	Message     string `json:"message"`
-	Remediation string `json:"remediation,omitempty"`
+	ID          string           `json:"id,omitempty"`
+	Provider    string           `json:"provider,omitempty"`
+	Status      DiagnosticStatus `json:"status,omitempty"`
+	Title       string           `json:"title,omitempty"`
+	Description string           `json:"description,omitempty"`
+	Remediation string           `json:"remediation,omitempty"`
+	Severity    string           `json:"severity,omitempty"`
+	Message     string           `json:"message,omitempty"`
 }
 type Summary struct {
 	Create      int `json:"create,omitempty"`
