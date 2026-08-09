@@ -117,6 +117,46 @@ func TestLoadAcceptsShowHiddenFilesAlias(t *testing.T) {
 	}
 }
 
+func TestLoadAcceptsTypedZshShellConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devstrap.toml")
+	contents := `version = 1
+[shell.zsh]
+path = ["$HOME/.local/bin", "/opt/homebrew/opt/libpq/bin"]
+integrations = ["mise", "fzf", "direnv", "zoxide", "completion"]
+`
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(cfg.Shell.Zsh.Path, ","), "$HOME/.local/bin,/opt/homebrew/opt/libpq/bin"; got != want {
+		t.Fatalf("zsh path = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(cfg.Shell.Zsh.Integrations, ","), "mise,fzf,direnv,zoxide,completion"; got != want {
+		t.Fatalf("zsh integrations = %q, want %q", got, want)
+	}
+}
+
+func TestLoadRejectsUnsafeZshShellConfig(t *testing.T) {
+	for name, contents := range map[string]string{
+		"unknown integration":   "version = 1\n[shell.zsh]\nintegrations = [\"mise\", \"eval $(unsafe)\"]\n",
+		"unsafe path":           "version = 1\n[shell.zsh]\npath = [\"$HOME/bin; rm -rf /\"]\n",
+		"duplicate integration": "version = 1\n[shell.zsh]\nintegrations = [\"mise\", \"mise\"]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "devstrap.toml")
+			if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(path); err == nil {
+				t.Fatal("Load() error = nil, want validation failure")
+			}
+		})
+	}
+}
+
 func TestLoadRejectsAmbiguousShowHiddenFilesAlias(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "devstrap.toml")
 	if err := os.WriteFile(path, []byte("version = 1\n[macos]\nshow_hidden_files = true\nfinder_show_all_files = false\n"), 0o600); err != nil {
