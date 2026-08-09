@@ -15,7 +15,7 @@ devstrap plan
 devstrap apply
 ```
 
-`apply` asks for confirmation. For automation, pass `--yes`. To fully detect, validate, and render a plan without executing a mutation, use:
+`apply` asks for confirmation through the interactive form. For automation, pass `--yes`; an apply without `--yes` fails closed when input is non-interactive. Use `--accessible` to switch interactive profile selection and confirmation into Huh's screen-reader-friendly prompt mode. To fully detect, validate, and render a plan without executing a mutation, use:
 
 ```sh
 devstrap apply --dry-run
@@ -59,11 +59,11 @@ Devstrap plans before it applies and verifies each completed mutation. It does n
 | `completion` | Generate Bash, Zsh, or Fish shell completion. |
 | `version` | Print the Devstrap version. |
 
-Global flags include `--config`, `--profile`, `--json`, `--no-color`, `--quiet`, `--log-level`, `--log-format`, `--dry-run`, `--yes`, and `--parallelism`. In v0.1, `--profile` selects a starter template for `init`; state-command profile overrides intentionally await a defined merge precedence. `plan --check` exits 4 when it finds declared-state drift.
+Global flags include `--config`, `--profile`, `--json`, `--no-color`, `--quiet`, `--accessible`, `--log-level`, `--log-format`, `--dry-run`, `--yes`, and `--parallelism`. `--accessible` affects only interactive forms. `--no-color` disables ANSI styling in human output and forms, while `--quiet` suppresses human plan output. In v0.1, `--profile` selects a starter template for `init`; state-command profile overrides intentionally await a defined merge precedence. `plan --check` exits 4 when it finds declared-state drift.
 
 ## Machine-readable output and exits
 
-`plan`, `status`, `diff`, and `doctor` accept `--json`. JSON output includes a versioned schema field and deterministic resource ordering.
+`plan`, `status`, `diff`, and `doctor` accept `--json`. JSON output remains unstyled, versioned, deterministically ordered, and redacted; combine it with `--quiet` or `--no-color` safely in automation.
 
 | Exit code | Meaning |
 | --- | --- |

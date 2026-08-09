@@ -2,7 +2,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 
 	"github.com/dipjyotimetia/devstrap/internal/config"
@@ -38,6 +36,7 @@ type options struct {
 	profile              string
 	logLevel, logFormat  string
 	json, noColor, quiet bool
+	accessible           bool
 	dryRun, yes          bool
 	adoptSSHConfig       bool
 	adoptZshConfig       bool
@@ -46,6 +45,7 @@ type options struct {
 	discoverConfig       func(string) (string, error)
 	exportState          func(context.Context) (config.Config, error)
 	providerFactory      func(config.Config, bool, *slog.Logger) ([]engine.Provider, map[string]engine.Provider)
+	prompter             prompter
 }
 type CodedError struct {
 	Code core.ExitCode
@@ -67,7 +67,7 @@ func NewRoot(in io.Reader, out, errOut io.Writer) *cobra.Command {
 }
 
 func newRoot(in io.Reader, out, errOut io.Writer, overrides *options) *cobra.Command {
-	o := &options{parallelism: 4, logLevel: "warn", logFormat: "json", discoverConfig: config.Discover, providerFactory: defaultProviderSet}
+	o := &options{parallelism: 4, logLevel: "warn", logFormat: "json", discoverConfig: config.Discover, providerFactory: defaultProviderSet, prompter: huhPrompter{}}
 	if overrides != nil {
 		if overrides.parallelism != 0 {
 			o.parallelism = overrides.parallelism
@@ -80,6 +80,9 @@ func newRoot(in io.Reader, out, errOut io.Writer, overrides *options) *cobra.Com
 		}
 		if overrides.providerFactory != nil {
 			o.providerFactory = overrides.providerFactory
+		}
+		if overrides.prompter != nil {
+			o.prompter = overrides.prompter
 		}
 		if overrides.logLevel != "" {
 			o.logLevel = overrides.logLevel
@@ -96,6 +99,7 @@ func newRoot(in io.Reader, out, errOut io.Writer, overrides *options) *cobra.Com
 	root.PersistentFlags().StringVar(&o.profile, "profile", "", "development profile")
 	root.PersistentFlags().BoolVar(&o.json, "json", false, "render machine-readable JSON")
 	root.PersistentFlags().BoolVar(&o.noColor, "no-color", false, "disable colour output")
+	root.PersistentFlags().BoolVar(&o.accessible, "accessible", false, "use accessible interactive prompts")
 	root.PersistentFlags().BoolVarP(&o.quiet, "quiet", "q", false, "suppress non-essential output")
 	root.PersistentFlags().BoolVar(&o.dryRun, "dry-run", false, "show mutations without executing them")
 	root.PersistentFlags().BoolVarP(&o.yes, "yes", "y", false, "approve apply without a prompt")
@@ -178,7 +182,11 @@ func renderPlan(writer io.Writer, plan core.Plan, o *options) error {
 	if o.quiet && !o.json {
 		return nil
 	}
-	return output.RenderPlan(writer, plan, o.json, !o.noColor)
+	return output.RenderPlan(writer, plan, renderOptions(o))
+}
+
+func renderOptions(o *options) output.RenderOptions {
+	return output.RenderOptions{JSON: o.json, Color: !o.noColor}
 }
 
 func validateCommand(o *options) *cobra.Command {
@@ -219,15 +227,15 @@ func renderReconciliationView(writer io.Writer, plan core.Plan, providers map[st
 	}
 	switch view {
 	case "diff":
-		return output.RenderDiff(writer, plan, o.json)
+		return output.RenderDiff(writer, plan, renderOptions(o))
 	case "status":
 		names := make([]string, 0, len(providers))
 		for name := range providers {
 			names = append(names, name)
 		}
-		return output.RenderStatus(writer, plan, names, o.json)
+		return output.RenderStatus(writer, plan, names, renderOptions(o))
 	default:
-		return output.RenderPlan(writer, plan, o.json, !o.noColor)
+		return output.RenderPlan(writer, plan, renderOptions(o))
 	}
 }
 func providersCommand(o *options) *cobra.Command {
@@ -285,16 +293,15 @@ func applyCommand(o *options) *cobra.Command {
 			zsh.AuthorizeAdoption(o.adoptZshConfig)
 		}
 		if !o.dryRun && !o.yes {
-			stat, _ := os.Stdin.Stat()
-			if stat == nil || stat.Mode()&os.ModeCharDevice == 0 {
+			prompt := o.prompter
+			if o.json || !prompt.Interactive(cmd.InOrStdin()) {
 				return CodedError{core.ExitInvalid, fmt.Errorf("non-interactive apply requires --yes")}
 			}
-			if _, err := fmt.Fprint(cmd.OutOrStdout(), "Apply these changes? [y/N] "); err != nil {
-				return err
+			confirmed, err := prompt.ConfirmApply(cmd.InOrStdin(), cmd.OutOrStdout(), promptOptions{Accessible: o.accessible, Color: !o.noColor})
+			if err != nil {
+				return CodedError{core.ExitCancelled, err}
 			}
-			answer, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
-			answer = strings.ToLower(strings.TrimSpace(answer))
-			if answer != "y" && answer != "yes" {
+			if !confirmed {
 				return CodedError{core.ExitCancelled, fmt.Errorf("apply cancelled")}
 			}
 		}
@@ -797,13 +804,11 @@ func initCommand(o *options) *cobra.Command {
 		}
 		templates := config.Templates()
 		if template == "" {
-			choices := make([]huh.Option[string], 0, len(templates))
-			for _, item := range templates {
-				choices = append(choices, huh.NewOption(item.Name, item.Name))
+			selected, err := o.prompter.SelectProfile(cmd.InOrStdin(), cmd.OutOrStdout(), templates, promptOptions{Accessible: o.accessible, Color: !o.noColor})
+			if err != nil {
+				return CodedError{core.ExitCancelled, err}
 			}
-			if err := huh.NewForm(huh.NewGroup(huh.NewSelect[string]().Title("Workstation profile").Options(choices...).Value(&template))).Run(); err != nil {
-				return err
-			}
+			template = selected
 		}
 		for _, item := range templates {
 			if item.Name == template {

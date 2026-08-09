@@ -11,14 +11,14 @@ import (
 func TestRenderPlanTextAndJSONAreStable(t *testing.T) {
 	plan := core.Plan{SchemaVersion: core.JSONSchemaVersion, Changes: []core.Change{{Resource: core.ResourceID{Provider: "brew", Type: "formula", Name: "git"}, Action: core.ActionCreate}}}
 	var text bytes.Buffer
-	if err := RenderPlan(&text, plan, false, false); err != nil {
+	if err := RenderPlan(&text, plan, RenderOptions{Color: false}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(text.String(), "CREATE brew.formula.git") {
 		t.Fatalf("%q", text.String())
 	}
 	var json bytes.Buffer
-	if err := RenderPlan(&json, plan, true, false); err != nil {
+	if err := RenderPlan(&json, plan, RenderOptions{JSON: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got := json.String(); !strings.Contains(got, `"schema_version": 1`) {
@@ -28,7 +28,7 @@ func TestRenderPlanTextAndJSONAreStable(t *testing.T) {
 
 func TestRenderPlanStatesWhenNoChangesAreRequired(t *testing.T) {
 	var output bytes.Buffer
-	if err := RenderPlan(&output, core.Plan{SchemaVersion: core.JSONSchemaVersion}, false, false); err != nil {
+	if err := RenderPlan(&output, core.Plan{SchemaVersion: core.JSONSchemaVersion}, RenderOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := output.String(); got != "No changes required.\n" {
@@ -39,7 +39,7 @@ func TestRenderPlanStatesWhenNoChangesAreRequired(t *testing.T) {
 func TestRenderPlanRendersTypedDiagnostic(t *testing.T) {
 	var output bytes.Buffer
 	plan := core.Plan{SchemaVersion: core.JSONSchemaVersion, Diagnostics: []core.Diagnostic{{Status: core.DiagnosticWarning, Title: "GitHub CLI is not authenticated"}}}
-	if err := RenderPlan(&output, plan, false, false); err != nil {
+	if err := RenderPlan(&output, plan, RenderOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := output.String(); !strings.Contains(got, "WARNING: GitHub CLI is not authenticated") {
@@ -53,7 +53,7 @@ func TestRenderDiffShowsDesiredAndActualValues(t *testing.T) {
 		{Resource: core.ResourceID{Provider: "git", Type: "setting", Name: "init.defaultBranch"}, Action: core.ActionUpdate, Before: "master", After: "main"},
 	}}
 	var rendered bytes.Buffer
-	if err := RenderDiff(&rendered, plan, false); err != nil {
+	if err := RenderDiff(&rendered, plan, RenderOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	text := rendered.String()
@@ -73,7 +73,7 @@ func TestRenderStatusSummarizesProviderHealthAndDrift(t *testing.T) {
 		Diagnostics: []core.Diagnostic{{Provider: "github", Status: core.DiagnosticWarning, Title: "GitHub CLI is not authenticated"}},
 	}
 	var rendered bytes.Buffer
-	if err := RenderStatus(&rendered, plan, []string{"git", "github", "mise"}, false); err != nil {
+	if err := RenderStatus(&rendered, plan, []string{"git", "github", "mise"}, RenderOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	text := rendered.String()
@@ -94,10 +94,10 @@ func TestRenderedPlansRedactSensitiveChangeValues(t *testing.T) {
 		Sensitive: true,
 	}}}
 	for _, render := range []func(*bytes.Buffer) error{
-		func(buffer *bytes.Buffer) error { return RenderPlan(buffer, plan, true, false) },
-		func(buffer *bytes.Buffer) error { return RenderPlan(buffer, plan, false, false) },
-		func(buffer *bytes.Buffer) error { return RenderDiff(buffer, plan, true) },
-		func(buffer *bytes.Buffer) error { return RenderDiff(buffer, plan, false) },
+		func(buffer *bytes.Buffer) error { return RenderPlan(buffer, plan, RenderOptions{JSON: true}) },
+		func(buffer *bytes.Buffer) error { return RenderPlan(buffer, plan, RenderOptions{}) },
+		func(buffer *bytes.Buffer) error { return RenderDiff(buffer, plan, RenderOptions{JSON: true}) },
+		func(buffer *bytes.Buffer) error { return RenderDiff(buffer, plan, RenderOptions{}) },
 	} {
 		var buffer bytes.Buffer
 		if err := render(&buffer); err != nil {
@@ -105,6 +105,26 @@ func TestRenderedPlansRedactSensitiveChangeValues(t *testing.T) {
 		}
 		if strings.Contains(buffer.String(), secret) || strings.Contains(buffer.String(), "old@example.test") {
 			t.Fatalf("sensitive value leaked: %q", buffer.String())
+		}
+	}
+}
+
+func TestHumanRenderersKeepStylesOutOfNoColorOutput(t *testing.T) {
+	plan := core.Plan{SchemaVersion: core.JSONSchemaVersion, Changes: []core.Change{{
+		Resource: core.ResourceID{Provider: "brew", Type: "formula", Name: "git"},
+		Action:   core.ActionCreate,
+	}}}
+	for _, render := range []func(*bytes.Buffer) error{
+		func(buffer *bytes.Buffer) error { return RenderPlan(buffer, plan, RenderOptions{}) },
+		func(buffer *bytes.Buffer) error { return RenderDiff(buffer, plan, RenderOptions{}) },
+		func(buffer *bytes.Buffer) error { return RenderStatus(buffer, plan, []string{"brew"}, RenderOptions{}) },
+	} {
+		var buffer bytes.Buffer
+		if err := render(&buffer); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(buffer.String(), "\x1b[") {
+			t.Fatalf("--no-color output contains ANSI: %q", buffer.String())
 		}
 	}
 }
